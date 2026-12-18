@@ -56,7 +56,15 @@ bun run preview
 
 You need a browser with WebGPU: a current Chrome or Edge, Safari on macOS 26 or later, or Firefox with WebGPU enabled. A discrete GPU is recommended for the larger worlds and the *High*/*Ultra* presets.
 
-Testing aids: `?autostart&size=small&quality=low` skips the menu. Add `&nolock` to run without pointer lock.
+Testing aids (URL parameters):
+
+- `?autostart&size=small&quality=low` skips the menu; `&seed=N` picks the world.
+- `&nolock` runs without pointer lock.
+- `&time=18.5`, `&scale=0.5` and `&s_<setting>=<value>` (e.g. `s_timeSpeed=0`) override settings.
+- `&cam=x,y,z,yaw,pitch` places a levitating camera.
+- `&dbg=1..5` shows a lighting debug view: direct, indirect, albedo, sun visibility, GI cache.
+- `&offscreen` renders to a texture rather than the canvas (for headless capture via `__engine.captureFrame()`); `&noauto` freezes dynamic resolution.
+- F3 toggles the stats overlay.
 
 ## World sizes
 
