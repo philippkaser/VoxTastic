@@ -1,0 +1,88 @@
+// Assembles WGSL modules from shared snippets + generated constants.
+import commonSrc from './common.wgsl?raw';
+import matfnsSrc from './matfns.wgsl?raw';
+import noiseSrc from './noise.wgsl?raw';
+import traceSrc from './trace.wgsl?raw';
+import skySrc from './sky.wgsl?raw';
+import renderSrc from './render.wgsl?raw';
+import postSrc from './post.wgsl?raw';
+import worldgenSrc from './worldgen.wgsl?raw';
+import treesSrc from './trees.wgsl?raw';
+import simcoreSrc from './simcore.wgsl?raw';
+import simSrc from './sim.wgsl?raw';
+import particlesSrc from './particles.wgsl?raw';
+import editsSrc from './edits.wgsl?raw';
+import projSrc from './projectiles.wgsl?raw';
+import giSrc from './gicache.wgsl?raw';
+import { MAT_KEYS, Kind, RClass } from '../materials';
+
+export interface ShaderConfig {
+  wx: number;
+  wy: number;
+  wz: number;
+  seed: number;
+  seaLevel: number;
+  cacheSize: number;
+}
+
+export function header(c: ShaderConfig): string {
+  const lines: string[] = [];
+  lines.push(`const WX: i32 = ${c.wx};`, `const WY: i32 = ${c.wy};`, `const WZ: i32 = ${c.wz};`);
+  lines.push(`const BX: i32 = ${c.wx / 8};`, `const BY: i32 = ${c.wy / 8};`, `const BZ: i32 = ${c.wz / 8};`);
+  lines.push(`const SEED: u32 = ${c.seed >>> 0}u;`, `const SEA_LEVEL: i32 = ${c.seaLevel};`);
+  lines.push(`const CACHE_SIZE: u32 = ${c.cacheSize}u;`, `const CACHE_MASK: u32 = ${c.cacheSize - 1}u;`);
+  lines.push(`const SKY_SCALE: f32 = 12.0;`);
+  MAT_KEYS.forEach((k, i) => lines.push(`const MAT_${k}: u32 = ${i}u;`));
+  for (const [k, v] of Object.entries(Kind)) if (typeof v === 'number') lines.push(`const K_${k.toUpperCase()}: u32 = ${v}u;`);
+  for (const [k, v] of Object.entries(RClass)) if (typeof v === 'number') lines.push(`const RC_${k.toUpperCase()}: u32 = ${v}u;`);
+  return lines.join('\n') + '\n';
+}
+
+/** Splits a multi-entry file on `//#entry name` markers. */
+export function sections(src: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const parts = src.split(/^\/\/#entry\s+/m);
+  for (let i = 1; i < parts.length; i++) {
+    const nl = parts[i].indexOf('\n');
+    const name = parts[i].slice(0, nl).trim();
+    out[name] = parts[i].slice(nl + 1);
+  }
+  return out;
+}
+
+const post = sections(postSrc);
+const sim = sections(simSrc);
+const parts = sections(particlesSrc);
+const edits = sections(editsSrc);
+const proj = sections(projSrc);
+const gi = sections(giSrc);
+
+export function buildShaders(c: ShaderConfig) {
+  const h = header(c);
+  const simBase = [h, commonSrc, matfnsSrc, traceSrc, simcoreSrc].join('\n');
+  return {
+    render: [h, commonSrc, matfnsSrc, skySrc, traceSrc, renderSrc].join('\n'),
+    taa: [h, commonSrc, post.taa].join('\n'),
+    bloomDown: [h, commonSrc, post.bloomDown].join('\n'),
+    bloomUp: [h, commonSrc, post.bloomUp].join('\n'),
+    exposure: [h, commonSrc, post.exposure].join('\n'),
+    composite: [h, commonSrc, post.composite].join('\n'),
+    skygen: [h, commonSrc, skySrc, post.skygen].join('\n'),
+    resolve: [h, commonSrc, gi.resolve].join('\n'),
+    clearCache: [h, commonSrc, gi.clearCache].join('\n'),
+    worldgen: [h, commonSrc, matfnsSrc, noiseSrc, worldgenSrc, treesSrc].join('\n'),
+    compactClear: simBase + sim.compactClear,
+    compact: simBase + sim.compact,
+    compactFinal: simBase + sim.compactFinal,
+    step: simBase + sim.step,
+    support: simBase + sim.support,
+    recount: simBase + sim.recount,
+    brickInit: simBase + sim.brickInit,
+    occupancy: simBase + sim.occupancy,
+    particleUpdate: simBase + parts.particleUpdate,
+    stream: simBase + parts.stream,
+    applyEdits: [simBase, noiseSrc, treesSrc, edits.applyEdits].join('\n'),
+    projectiles: simBase + proj.projectiles,
+  };
+}
+export type ShaderSet = ReturnType<typeof buildShaders>;

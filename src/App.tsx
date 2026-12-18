@@ -1,0 +1,172 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Engine, type HudState } from './engine/Engine';
+import { GPUContext } from './engine/gpu';
+import { defaultSettings, type Settings } from './engine/config';
+import { MainMenu, type MenuChoice } from './ui/MainMenu';
+import { Hud } from './ui/Hud';
+import { PauseMenu } from './ui/PauseMenu';
+
+type Phase = 'menu' | 'loading' | 'game' | 'error';
+
+const SETTINGS_KEY = 'voxtastic.settings.v1';
+const CHOICE_KEY = 'voxtastic.world.v1';
+
+function loadJSON<T>(key: string, fallback: T): T {
+  try {
+    const s = localStorage.getItem(key);
+    if (s) return { ...fallback, ...JSON.parse(s) };
+  } catch {
+    /* ignore */
+  }
+  return fallback;
+}
+
+const params = new URLSearchParams(location.search);
+let autoStarted = false;
+
+export default function App() {
+  const [phase, setPhase] = useState<Phase>('menu');
+  const [progress, setProgress] = useState({ p: 0, msg: '' });
+  const [error, setError] = useState('');
+  const [hud, setHud] = useState<HudState | null>(null);
+  const [locked, setLocked] = useState(false);
+  const [toasts, setToasts] = useState<{ id: number; msg: string }[]>([]);
+  const [settings, setSettings] = useState<Settings>(() => loadJSON(SETTINGS_KEY, defaultSettings('high')));
+  const [choice, setChoice] = useState<MenuChoice>(() =>
+    loadJSON<MenuChoice>(CHOICE_KEY, { size: 'medium', seed: (Math.random() * 1e9) | 0, quality: 'high' }),
+  );
+  const [showStats, setShowStats] = useState(settings.showStats);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const engineRef = useRef<Engine | null>(null);
+  const toastId = useRef(0);
+  const supported = GPUContext.supported();
+
+  const toast = useCallback((msg: string) => {
+    const id = ++toastId.current;
+    setToasts((t) => [...t.filter((x) => x.msg !== msg).slice(-3), { id, msg }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 2600);
+  }, []);
+
+  const start = useCallback(
+    async (c: MenuChoice) => {
+      setChoice(c);
+      localStorage.setItem(CHOICE_KEY, JSON.stringify(c));
+      const base = loadJSON(SETTINGS_KEY, defaultSettings(c.quality));
+      const s: Settings = base.quality === c.quality ? base : { ...defaultSettings(c.quality), ...pickPersonal(base) };
+      if (params.get('scale')) s.renderScale = Number(params.get('scale'));
+      if (params.get('time')) s.timeOfDay = Number(params.get('time'));
+      setSettings(s);
+      setPhase('loading');
+      setProgress({ p: 0, msg: 'Preparing' });
+      await new Promise((r) => requestAnimationFrame(r));
+      const canvas = canvasRef.current!;
+      const engine = new Engine(canvas, { size: c.size, seed: c.seed }, s, {
+        onHud: (h) => setHud(h),
+        onToast: toast,
+        onLockChange: (l) => setLocked(l),
+        onError: (m) => {
+          console.error(m);
+        },
+        onDeath: () => {},
+      });
+      engineRef.current = engine;
+      (window as unknown as { __engine: Engine }).__engine = engine;
+      try {
+        await engine.init((p, msg) => setProgress({ p, msg }));
+        engine.start();
+        setPhase('game');
+        if (params.has('nolock')) engine.unpause();
+        toast('Click to begin · Esc for the grimoire');
+      } catch (e) {
+        console.error(e);
+        setError(String((e as Error).message ?? e));
+        setPhase('error');
+        engine.dispose();
+        engineRef.current = null;
+      }
+    },
+    [toast],
+  );
+
+  useEffect(() => {
+    if (params.has('autostart') && supported && !autoStarted) {
+      autoStarted = true;
+      start({
+        size: (params.get('size') as MenuChoice['size']) ?? 'small',
+        quality: (params.get('quality') as MenuChoice['quality']) ?? 'low',
+        seed: Number(params.get('seed') ?? 1337),
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'F3') {
+        e.preventDefault();
+        setShowStats((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const changeSettings = useCallback((p: Partial<Settings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...p };
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+      return next;
+    });
+    engineRef.current?.setSettings(p);
+    if (p.showStats !== undefined) setShowStats(p.showStats);
+  }, []);
+
+  const quit = useCallback(() => {
+    engineRef.current?.dispose();
+    engineRef.current = null;
+    setHud(null);
+    setPhase('menu');
+  }, []);
+
+  const resume = useCallback(() => engineRef.current?.lock(), []);
+
+  // keep live settings (time of day) in sync when the menu opens
+  const liveSettings = engineRef.current ? { ...settings, timeOfDay: engineRef.current.time } : settings;
+
+  return (
+    <div className="app">
+      <canvas ref={canvasRef} className="view" onClick={() => phase === 'game' && !locked && resume()} />
+      {phase === 'menu' && <MainMenu onStart={start} supported={supported} initial={choice} />}
+      {phase === 'loading' && (
+        <div className="loading">
+          <h1 className="title small">
+            Vox<span>Tastic</span>
+          </h1>
+          <div className="progress">
+            <div style={{ width: `${progress.p * 100}%` }} />
+          </div>
+          <p>{progress.msg}…</p>
+        </div>
+      )}
+      {phase === 'error' && (
+        <div className="loading">
+          <h2>The spell fizzled</h2>
+          <pre className="err">{error}</pre>
+          <button className="primary" onClick={() => setPhase('menu')}>
+            Back
+          </button>
+        </div>
+      )}
+      {phase === 'game' && (
+        <>
+          <Hud hud={hud} toasts={toasts} showStats={showStats} onSelect={(i) => engineRef.current?.selectSpell(i)} />
+          {!locked && !params.has('nolock') && <PauseMenu settings={liveSettings} onChange={changeSettings} onResume={resume} onQuit={quit} />}
+        </>
+      )}
+    </div>
+  );
+}
+
+function pickPersonal(s: Settings): Partial<Settings> {
+  return { fov: s.fov, sensitivity: s.sensitivity, invertY: s.invertY, volume: s.volume, showStats: s.showStats };
+}
