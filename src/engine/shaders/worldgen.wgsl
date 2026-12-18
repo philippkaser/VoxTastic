@@ -357,7 +357,7 @@ fn genTrees(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) l
         if (gp.z > 0.5) {
           let gx = i32(gp.x) / cell;
           let gz = i32(gp.y) / cell;
-          if (gx == i32(wg.x) && gz == i32(wg.y)) {
+          if (gx == i32(wg.x) && gz == i32(wg.y) && water == 0u && top > SEA_LEVEL + 1) {
             kind = T_GIANT;
           }
         }

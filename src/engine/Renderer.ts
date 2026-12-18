@@ -38,6 +38,7 @@ export interface PostData {
 }
 
 const BLOOM_LEVELS = 6;
+const DEBUG_VIEW = typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('dbg') ?? 0) & 15 : 0;
 
 function halton(i: number, b: number) {
   let f = 1;
@@ -266,8 +267,9 @@ export class Renderer {
     // per-parity groups for the first bloom level and composite (source = history written this frame)
     this.groups.bd0_0 = g.bind(L.bloomDown, [this.hist[1].createView(), this.bloomDown[0].createView(), this.linClamp, this.bloomParams[0]], 'bd0a');
     this.groups.bd0_1 = g.bind(L.bloomDown, [this.hist[0].createView(), this.bloomDown[0].createView(), this.linClamp, this.bloomParams[0]], 'bd0b');
+    const rawView = typeof location !== 'undefined' && new URLSearchParams(location.search).has('rawview');
     this.compositeGroups = [0, 1].map((i) =>
-      g.bind(L.composite, [this.hist[1 - i].createView(), this.bloomUp[0].createView(), this.linClamp, this.expo, this.postBuf], 'comp' + i),
+      g.bind(L.composite, [(rawView ? this.color : this.hist[1 - i]).createView(), this.bloomUp[0].createView(), this.linClamp, this.expo, this.postBuf], 'comp' + i),
     );
     this.groups.exposure = g.bind(L.exposure, [this.bloomDown[BLOOM_LEVELS - 1].createView(), this.expo, this.expoParams], 'expo');
     this.frameIndex = 0;
@@ -292,7 +294,7 @@ export class Renderer {
     f.set(P.fwd, 20);
     u[23] = fd.giStride;
     f.set(P.right, 24);
-    u[27] = fd.smoothGI ? 1 : 0;
+    u[27] = (fd.smoothGI ? 1 : 0) | (DEBUG_VIEW << 8);
     f.set(P.up, 28);
     u[31] = 0;
     f.set(fd.sunDir, 32);

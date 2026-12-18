@@ -18,6 +18,7 @@ export class GPUContext {
   context!: GPUCanvasContext;
   format!: GPUTextureFormat;
   errors: string[] = [];
+  lost = '';
   onError?: (msg: string) => void;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -52,6 +53,7 @@ export class GPUContext {
       this.onError?.(msg);
     });
     this.device.lost.then((info) => {
+      this.lost = `${info.reason}: ${info.message} @${performance.now().toFixed(0)}`;
       console.error('Device lost', info.message);
       this.onError?.('GPU device lost: ' + info.message);
     });

@@ -356,6 +356,15 @@ fn lightGlows(ro: vec3f, rd: vec3f, tMax: f32) -> vec3f {
         let d2 = dot(q, q);
         acc += L.color * (exp(-d2 / (L.width * L.width)) * 0.6 + 0.04 * L.width * L.width / (d2 + 0.05));
       }
+    } else if (L.kind == 2u) {
+      // the caster's hand: a small focused orb, no big halo
+      let oc = L.pos - ro;
+      let tc = dot(oc, rd);
+      if (tc > 0.0 && tc < tMax + 0.2) {
+        let q = oc - rd * tc;
+        let d2 = dot(q, q);
+        acc += L.color * (exp(-d2 / 0.0035) * 0.5 + 0.0004 / (d2 + 0.002));
+      }
     } else {
       let oc = L.pos - ro;
       let tc = dot(oc, rd);
@@ -517,6 +526,14 @@ fn shadePrimary(h: TraceResult, ro: vec3f, rd: vec3f, doGI: bool, s: ptr<functio
       col = mix(col, Lr, fres * (1.0 - rough * 2.5));
     }
   }
+  let dbg = (F.flags >> 8u) & 15u;
+  if (dbg != 0u) {
+    if (dbg == 1u) { return vec3f(direct); }
+    if (dbg == 2u) { return ind; }
+    if (dbg == 3u) { return alb; }
+    if (dbg == 4u) { return vec3f(max(irr.w, 0.0)); }
+    if (dbg == 5u) { return vec3f(select(0.0, 1.0, irr.w >= 0.0), select(0.0, 1.0, giSample.x >= 0.0), 0.0); }
+  }
   return col;
 }
 
@@ -528,14 +545,15 @@ fn applyFog(col: vec3f, ro: vec3f, rd: vec3f, t: f32) -> vec3f {
   }
   let d = min(t, 6000.0);
   let k = 0.022;
+  let dens = F.fogDensity * 0.0016; // extinction per voxel at sea level
   let h0 = max(ro.y - f32(SEA_LEVEL), 0.0);
   var od: f32;
   if (abs(rd.y) > 1e-4) {
-    od = F.fogDensity * exp(-h0 * k) * (1.0 - exp(-d * rd.y * k)) / (rd.y * k);
+    od = dens * exp(-h0 * k) * (1.0 - exp(-d * rd.y * k)) / (rd.y * k);
   } else {
-    od = F.fogDensity * exp(-h0 * k) * d;
+    od = dens * exp(-h0 * k) * d;
   }
-  od = max(od, 0.0) + d * F.fogDensity * 0.08;
+  od = max(od, 0.0) + d * dens * 0.06;
   let ft = 1.0 - exp(-od);
   let hd = normalize(vec3f(rd.x, max(rd.y, 0.02), rd.z));
   let sunGlow = F.sunColor * pow(max(dot(rd, F.sunDir), 0.0), 10.0) * 0.35 * F.sunVis;

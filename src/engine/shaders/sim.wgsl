@@ -457,22 +457,32 @@ fn recount(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li
 // ===================== Full brick count (after generation) =====================
 //#entry brickInit
 var<workgroup> cnt2: atomic<u32>;
+var<workgroup> fluid2: atomic<u32>;
 @compute @workgroup_size(64)
 fn brickInit(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
   let b = wg.x + wg.y * 1024u;
   if (b >= NUM_BRICKS) { return; }
-  if (li == 0u) { atomicStore(&cnt2, 0u); }
+  if (li == 0u) { atomicStore(&cnt2, 0u); atomicStore(&fluid2, 0u); }
   workgroupBarrier();
   var c = 0u;
+  var fl = 0u;
   for (var k = 0u; k < 8u; k++) {
-    let w = atomicLoad(&voxA[(b << 9u) + li * 8u + k]);
-    if (vmat(w) != 0u) { c += 1u; }
+    let m = vmat(atomicLoad(&voxA[(b << 9u) + li * 8u + k]));
+    if (m != 0u) { c += 1u; }
+    if (m == MAT_LAVA) { fl |= 2u; }
+    if (m == MAT_WATER) { fl |= 1u; }
   }
   atomicAdd(&cnt2, c);
+  atomicOr(&fluid2, fl);
   workgroupBarrier();
   if (li == 0u) {
-    bricks[b] = atomicLoad(&cnt2);
-    atomicStore(&brickActive[b], 0u);
+    let n = atomicLoad(&cnt2);
+    let f = atomicLoad(&fluid2);
+    bricks[b] = n;
+    // let freshly generated lava and open water surfaces settle for a couple of seconds
+    var stamp = 0u;
+    if ((f & 2u) != 0u || ((f & 1u) != 0u && n < 512u)) { stamp = P.frame + 150u; }
+    atomicStore(&brickActive[b], stamp);
   }
 }
 

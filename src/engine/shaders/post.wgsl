@@ -243,7 +243,7 @@ fn fs(in: VOut) -> @location(0) vec4f {
     c = max((c + (n + s + e + w) * wgt) / (1.0 + 4.0 * wgt), vec3f(0.0));
   }
   let b = textureSampleLevel(bloomTex, samp, in.uv, 0.0).rgb;
-  c = mix(c, b, PP.bloom);
+  c = mix(c, b * (1.0 / 6.0), PP.bloom); // the up-chain sums all six levels
   c *= expo[0];
   c = mix(c, c * PP.tint.rgb, PP.tint.a);
   var o = agx(c);

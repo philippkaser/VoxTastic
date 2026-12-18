@@ -210,7 +210,7 @@ fn projectiles(@builtin(local_invocation_index) li: u32) {
   }
 
   if (li == 2u && PP.hand.w > 0.0) {
-    addLight(PP.hand.xyz, 0.25, PP.handColor.rgb * PP.hand.w, 0u, PP.hand.xyz, 0.0);
+    addLight(PP.hand.xyz, 0.25, PP.handColor.rgb * PP.hand.w, 2u, PP.hand.xyz, 0.0);
   }
   if (li == 3u && P.attractor.w > 0.0) {
     addLight(P.attractor.xyz, 0.8, vec3f(0.6, 0.3, 1.0) * 25.0, 0u, P.attractor.xyz, 0.0);

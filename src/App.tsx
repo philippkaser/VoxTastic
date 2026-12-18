@@ -55,6 +55,12 @@ export default function App() {
       const s: Settings = base.quality === c.quality ? base : { ...defaultSettings(c.quality), ...pickPersonal(base) };
       if (params.get('scale')) s.renderScale = Number(params.get('scale'));
       if (params.get('time')) s.timeOfDay = Number(params.get('time'));
+      // testing hook: ?s_<setting>=<number|true|false>
+      for (const [k, v] of params) {
+        if (k.startsWith('s_') && k.slice(2) in s) {
+          (s as unknown as Record<string, unknown>)[k.slice(2)] = v === 'true' ? true : v === 'false' ? false : Number(v);
+        }
+      }
       setSettings(s);
       setPhase('loading');
       setProgress({ p: 0, msg: 'Preparing' });

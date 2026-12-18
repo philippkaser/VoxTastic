@@ -45,6 +45,7 @@ export interface EngineCallbacks {
 }
 
 const READ_RING = 4;
+const DEBUG = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
 const OCC_BYTES = OCC_WORDS * 4;
 const PROBE_OFF = OCC_BYTES;
 const MISC_OFF = OCC_BYTES + 256;
@@ -173,6 +174,16 @@ export class Engine {
       });
     }
     this.spells.creative = this.settings.creative;
+    const cam = DEBUG.get('cam');
+    if (cam) {
+      // test hook: ?cam=x,y,z,yawDeg,pitchDeg places a levitating camera
+      const [x, y, z, yaw, pitch] = cam.split(',').map(Number);
+      this.player.spawn = [x, y, z];
+      this.player.pos = [x, y, z];
+      this.player.yaw = ((yaw || 0) * Math.PI) / 180;
+      this.player.pitch = ((pitch || 0) * Math.PI) / 180;
+      this.player.flying = true;
+    }
     this.time = this.settings.timeOfDay;
     this.ro = new ResizeObserver(() => this.applySize());
     this.ro.observe(this.canvas);
@@ -247,6 +258,7 @@ export class Engine {
   }
 
   dispose() {
+    if (DEBUG.has('trace')) console.log('dispose', new Error().stack);
     this.disposed = true;
     this.running = false;
     cancelAnimationFrame(this.raf);
@@ -352,8 +364,12 @@ export class Engine {
     this.spells.select(i);
   }
 
+  private inflight = 0;
+
   private tick(now: number) {
     if (this.disposed) return;
+    // back-pressure: never queue more than two frames of GPU work
+    if (this.inflight >= 2) return;
     let dt = (now - this.last) / 1000;
     this.last = now;
     dt = Math.min(Math.max(dt, 0.0005), 0.1);
@@ -409,7 +425,7 @@ export class Engine {
 
     const p = this.player;
     const region: V3 = [Math.floor(p.pos[0]) - OCC_DIM / 2, Math.floor(p.pos[1]) - 24, Math.floor(p.pos[2]) - OCC_DIM / 2];
-    const stage = this.stages.find((x) => !x.busy) ?? null;
+    const stage = DEBUG.has('nocopy') ? null : (this.stages.find((x) => !x.busy) ?? null);
     const inp: SimFrameInput = {
       frame: this.frame,
       dt: Math.min(dt, 1 / 30),
@@ -486,9 +502,8 @@ export class Engine {
 
     const dev = this.gpu.device;
     const enc = dev.createCommandEncoder({ label: 'frame' });
-    this.world.encodeSim(enc, inp);
-    const view = this.gpu.context.getCurrentTexture().createView();
-    this.renderer.encode(enc, view);
+    if (!DEBUG.has('nosim')) this.world.encodeSim(enc, inp);
+    if (!DEBUG.has('norender')) this.renderer.encode(enc, this.targetView());
     if (stage) {
       enc.copyBufferToBuffer(this.world.occ, 0, stage.buf, 0, OCC_BYTES);
       enc.copyBufferToBuffer(this.renderer.probe, 0, stage.buf, PROBE_OFF, 32);
@@ -499,6 +514,11 @@ export class Engine {
       stage.busy = true;
     }
     dev.queue.submit([enc.finish()]);
+    this.inflight++;
+    dev.queue.onSubmittedWorkDone().then(
+      () => this.inflight--,
+      () => this.inflight--,
+    );
     if (stage) {
       stage.buf.mapAsync(GPUMapMode.READ).then(
         () => this.consume(stage),
@@ -516,6 +536,56 @@ export class Engine {
   }
 
   private latestFrame = 0;
+  private offTex: GPUTexture | null = null;
+
+  /** Canvas texture, or an offscreen target in `?offscreen` test mode (headless browsers cannot present). */
+  private targetView(): GPUTextureView {
+    if (!DEBUG.has('offscreen')) return this.gpu.context.getCurrentTexture().createView();
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    if (!this.offTex || this.offTex.width !== w || this.offTex.height !== h) {
+      this.offTex?.destroy();
+      this.offTex = this.gpu.device.createTexture({
+        size: [w, h],
+        format: this.gpu.format,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+      });
+    }
+    return this.offTex.createView();
+  }
+
+  /** Test helper: returns the last offscreen frame as a PNG data URL. */
+  async captureFrame(): Promise<string> {
+    const t = this.offTex;
+    if (!t) return '';
+    const dev = this.gpu.device;
+    const bpr = Math.ceil((t.width * 4) / 256) * 256;
+    const buf = dev.createBuffer({ size: bpr * t.height, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const enc = dev.createCommandEncoder();
+    enc.copyTextureToBuffer({ texture: t }, { buffer: buf, bytesPerRow: bpr }, [t.width, t.height]);
+    dev.queue.submit([enc.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const src = new Uint8Array(buf.getMappedRange());
+    const img = new ImageData(t.width, t.height);
+    const bgra = this.gpu.format.startsWith('bgra');
+    for (let y = 0; y < t.height; y++) {
+      for (let x = 0; x < t.width; x++) {
+        const i = y * bpr + x * 4;
+        const o = (y * t.width + x) * 4;
+        img.data[o] = src[i + (bgra ? 2 : 0)];
+        img.data[o + 1] = src[i + 1];
+        img.data[o + 2] = src[i + (bgra ? 0 : 2)];
+        img.data[o + 3] = 255;
+      }
+    }
+    buf.unmap();
+    buf.destroy();
+    const c = document.createElement('canvas');
+    c.width = t.width;
+    c.height = t.height;
+    c.getContext('2d')!.putImageData(img, 0, 0);
+    return c.toDataURL('image/png');
+  }
 
   private consume(st: Stage) {
     if (this.disposed) return;
@@ -582,7 +652,7 @@ export class Engine {
   }
 
   private autoScale(fps: number, period: number) {
-    if (!this.settings.autoScale || this.paused) return;
+    if (!this.settings.autoScale || this.paused || DEBUG.has('noauto')) return;
     const maxScale = this.settings.renderScale;
     this.scaleCooldown = Math.max(0, this.scaleCooldown - period);
     if (fps < 48) {
