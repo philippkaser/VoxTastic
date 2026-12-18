@@ -30,6 +30,7 @@ export default function App() {
   const [error, setError] = useState('');
   const [hud, setHud] = useState<HudState | null>(null);
   const [locked, setLocked] = useState(false);
+  const [entered, setEntered] = useState(false);
   const [toasts, setToasts] = useState<{ id: number; msg: string }[]>([]);
   const [settings, setSettings] = useState<Settings>(() => loadJSON(SETTINGS_KEY, defaultSettings('high')));
   const [choice, setChoice] = useState<MenuChoice>(() =>
@@ -63,13 +64,17 @@ export default function App() {
       }
       setSettings(s);
       setPhase('loading');
+      setEntered(false);
       setProgress({ p: 0, msg: 'Preparing' });
       await new Promise((r) => requestAnimationFrame(r));
       const canvas = canvasRef.current!;
       const engine = new Engine(canvas, { size: c.size, seed: c.seed }, s, {
         onHud: (h) => setHud(h),
         onToast: toast,
-        onLockChange: (l) => setLocked(l),
+        onLockChange: (l) => {
+          setLocked(l);
+          if (l) setEntered(true);
+        },
         onError: (m) => {
           console.error(m);
         },
@@ -82,7 +87,6 @@ export default function App() {
         engine.start();
         setPhase('game');
         if (params.has('nolock')) engine.unpause();
-        toast('Click to begin · Esc for the grimoire');
       } catch (e) {
         console.error(e);
         setError(String((e as Error).message ?? e));
@@ -166,7 +170,25 @@ export default function App() {
       {phase === 'game' && (
         <>
           <Hud hud={hud} toasts={toasts} showStats={showStats} onSelect={(i) => engineRef.current?.selectSpell(i)} />
-          {!locked && !params.has('nolock') && <PauseMenu settings={liveSettings} onChange={changeSettings} onResume={resume} onQuit={quit} />}
+          {!locked && !params.has('nolock') && !entered && (
+            <div className="enter" onClick={resume}>
+              <div className="enter-card">
+                <h2>The world awaits</h2>
+                <p>Click to enter · Esc opens the grimoire</p>
+                <div className="enter-keys">
+                  <span><kbd>WASD</kbd> move</span>
+                  <span><kbd>LMB</kbd> cast</span>
+                  <span><kbd>RMB</kbd> alt cast</span>
+                  <span><kbd>1–0</kbd> spells</span>
+                  <span><kbd>Q</kbd> blink</span>
+                  <span><kbd>F</kbd> fly</span>
+                </div>
+              </div>
+            </div>
+          )}
+          {!locked && !params.has('nolock') && entered && (
+            <PauseMenu settings={liveSettings} onChange={changeSettings} onResume={resume} onQuit={quit} />
+          )}
         </>
       )}
     </div>

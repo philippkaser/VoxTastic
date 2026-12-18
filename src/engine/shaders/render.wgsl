@@ -29,6 +29,10 @@ fn voxAt(c: vec3i) -> u32 {
 
 // ---------------------------------------------------------------- volumes
 fn volLight() -> vec3f { return F.skyAmbient * 1.1 + F.sunColor * 0.22 * F.sunVis; }
+const WATER_SIG = vec3f(0.30, 0.07, 0.042);
+const WATER_SCAT = vec3f(0.010, 0.050, 0.062) * 0.12;
+// radiance of an infinitely deep water column (matches volumeSegment's limit)
+fn waterDeep() -> vec3f { return WATER_SCAT / WATER_SIG * volLight(); }
 
 fn fireColor(life: f32) -> vec3f {
   let t = clamp(life, 0.0, 1.0);
@@ -38,9 +42,8 @@ fn fireColor(life: f32) -> vec3f {
 fn volumeSegment(m: u32, w: u32, dt: f32, r: ptr<function, TraceResult>) {
   if (dt <= 0.0) { return; }
   if (m == MAT_WATER) {
-    let sig = vec3f(0.30, 0.07, 0.042);
-    let T = exp(-sig * dt);
-    (*r).inscat += (*r).trans * vec3f(0.010, 0.050, 0.062) * volLight() * (1.0 - T) / sig * 0.12;
+    let T = exp(-WATER_SIG * dt);
+    (*r).inscat += (*r).trans * WATER_SCAT * volLight() * (1.0 - T) / WATER_SIG;
     (*r).trans *= T;
     return;
   }
@@ -494,8 +497,7 @@ fn shadePrimary(h: TraceResult, ro: vec3f, rd: vec3f, doGI: bool, s: ptr<functio
   if (rc == RC_WATER) {
     var wn = n;
     if (h.face == 2u) { wn = waveNormal(pos.xz); }
-    let deep = vec3f(0.004, 0.02, 0.03) * (F.skyAmbient + F.sunColor * 0.2);
-    return shadeWaterSurface(pos, wn, n, rd, deep);
+    return shadeWaterSurface(pos, wn, n, rd, waterDeep());
   }
 
   let alb = albedoOf(h.voxel, h.cell, h.face);
@@ -607,7 +609,7 @@ fn background(ro: vec3f, rd: vec3f, depth: ptr<function, f32>, s: ptr<function, 
     var rr = reflect(rd, wn);
     rr.y = max(rr.y, 0.005);
     let Lr = skyFull(p, normalize(rr));
-    let deep = vec3f(0.004, 0.022, 0.034) * (F.skyAmbient * 1.5 + F.sunColor * 0.25);
+    let deep = waterDeep();
     let sh = pow(max(dot(normalize(rr), F.sunDir), 0.0), 700.0) * 60.0 * F.sunColor * F.sunVis;
     return mix(deep, Lr, fres) + sh * fres;
   }

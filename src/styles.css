@@ -709,3 +709,58 @@ input[type='checkbox'] {
     padding: 5px;
   }
 }
+
+/* first-launch overlay */
+.enter {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  background: radial-gradient(ellipse at center, rgba(5, 4, 10, 0.05) 30%, rgba(5, 4, 10, 0.55) 100%);
+  animation: fadein 0.6s ease;
+}
+.enter-card {
+  text-align: center;
+  padding: 26px 34px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
+}
+.enter-card h2 {
+  margin: 0 0 6px;
+  font-family: var(--serif);
+  color: var(--gold);
+  letter-spacing: 0.08em;
+  font-weight: 600;
+}
+.enter-card p {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 14px;
+  animation: breathe 2.2s ease-in-out infinite;
+}
+.enter-keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 16px;
+  max-width: 520px;
+  font-size: 13px;
+  color: var(--text);
+}
+.enter-keys span {
+  white-space: nowrap;
+}
+@keyframes fadein {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.55;
+  }
+}

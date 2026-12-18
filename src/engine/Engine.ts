@@ -494,7 +494,7 @@ export class Engine {
         damage: this.damageFlash,
         tint: hz,
         time: now / 1000,
-        exposureBias: 1,
+        exposureBias: 1 - 0.42 * sky.night, // let nights read as night instead of grey day
         sharpen: 0.25,
       },
       dt,
