@@ -144,7 +144,7 @@ struct StreamParams {
   origin: vec4f, // xyz, count
   dir: vec4f,    // xyz, speed
   info: vec4u,   // material, mode, seed, -
-  spread: vec4f, // cone jitter, path jitter
+  spread: vec4f, // cone jitter, path length covered this frame, jet radius, -
 };
 @group(0) @binding(8) var<uniform> S: StreamParams;
 
@@ -154,7 +154,13 @@ fn stream(@builtin(local_invocation_index) li: u32) {
   var s = pcg(S.info.z * 31u + li * 7919u);
   let j = (vec3f(rnd(&s), rnd(&s), rnd(&s)) - 0.5) * 2.0 * S.spread.x;
   let dir = normalize(S.dir.xyz + j);
-  let pos = S.origin.xyz + dir * rnd(&s) * S.spread.y;
+  // fill a short cylinder along the jet so each frame emits into fresh cells
+  let fw = normalize(S.dir.xyz);
+  let t1 = normalize(cross(fw, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(fw.y) > 0.9)));
+  let t2 = cross(fw, t1);
+  let ang = rnd(&s) * 6.2831853;
+  let rad = sqrt(rnd(&s)) * S.spread.z;
+  let pos = S.origin.xyz + fw * (rnd(&s) * S.spread.y) + (t1 * cos(ang) + t2 * sin(ang)) * rad;
   let c = vec3i(floor(pos));
   if (!inWorld(c)) { return; }
   let ci = vidx(c);

@@ -141,7 +141,7 @@ export const SPELLS: SpellDef[] = [
     id: 'water', name: 'Tidecall', key: '6', color: '#3fa0ff', glow: [0.25, 0.55, 1], cost: 7, channel: true, cooldown: 0,
     primary: 'Hold: conjure a torrent of water', secondary: 'Water orb', secondaryCost: 14,
     hold(c) {
-      c.stream({ origin: add(c.hand, c.fwd, 1.2), dir: c.fwd, speed: 46, count: 26, mat: MAT.WATER, spread: 0.06 });
+      c.stream({ origin: add(c.hand, c.fwd, 1.6), dir: c.fwd, speed: 48, count: 64, mat: MAT.WATER, spread: 0.05, radius: 1.3 });
     },
     alt(c) {
       c.spawn({ kind: PK.WATER, pos: add(c.hand, c.fwd, 1.5), vel: add(scale(c.fwd, 60), c.up, 4), life: 5 });
@@ -153,7 +153,7 @@ export const SPELLS: SpellDef[] = [
     id: 'sand', name: 'Earthshaper', key: '7', color: '#e2c17a', glow: [0.9, 0.75, 0.4], cost: 6, channel: true, cooldown: 0,
     primary: 'Hold: pour a stream of sand', secondary: 'Raise a stone pillar', secondaryCost: 16,
     hold(c) {
-      c.stream({ origin: add(c.hand, c.fwd, 1.2), dir: c.fwd, speed: 40, count: 22, mat: MAT.SAND, spread: 0.05 });
+      c.stream({ origin: add(c.hand, c.fwd, 1.6), dir: c.fwd, speed: 42, count: 48, mat: MAT.SAND, spread: 0.04, radius: 1.1 });
     },
     alt(c) {
       const t = needTarget(c, 120);
@@ -167,7 +167,7 @@ export const SPELLS: SpellDef[] = [
     id: 'lava', name: 'Magma Surge', key: '8', color: '#ff5512', glow: [1, 0.35, 0.05], cost: 9, channel: true, cooldown: 0,
     primary: 'Hold: spew molten lava', secondary: 'Lava bomb', secondaryCost: 18,
     hold(c) {
-      c.stream({ origin: add(c.hand, c.fwd, 1.4), dir: c.fwd, speed: 38, count: 12, mat: MAT.LAVA, spread: 0.07 });
+      c.stream({ origin: add(c.hand, c.fwd, 1.8), dir: c.fwd, speed: 38, count: 32, mat: MAT.LAVA, spread: 0.06, radius: 1.0 });
     },
     alt(c) {
       c.spawn({ kind: PK.LAVA, pos: add(c.hand, c.fwd, 1.5), vel: add(scale(c.fwd, 55), c.up, 6), life: 5 });

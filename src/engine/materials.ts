@@ -47,7 +47,7 @@ const M: [string, MaterialDef][] = [
   ['SAND', { name: 'Sand', kind: Kind.Granular, rclass: RClass.Opaque, color: '#e3cf91', colorVar: 0.14, density: 1.6, debris: 'SAND', hardness: 0.1 }],
   ['GRAVEL', { name: 'Gravel', kind: Kind.Granular, rclass: RClass.Opaque, color: '#7f7b76', colorVar: 0.35, density: 1.9, debris: 'GRAVEL', hardness: 0.2 }],
   ['WATER', { name: 'Water', kind: Kind.Liquid, rclass: RClass.Water, color: '#1f5f8f', density: 1.0, move: 1.0, absorb: 0.08, rough: 0.05, playerSolid: false, debris: 'WATER' }],
-  ['LAVA', { name: 'Lava', kind: Kind.Liquid, rclass: RClass.Opaque, color: '#ff6a1a', emit: '#ff5a12', emitStrength: 9, density: 2.6, move: 0.22, playerSolid: false, debris: 'LAVA' }],
+  ['LAVA', { name: 'Lava', kind: Kind.Liquid, rclass: RClass.Opaque, color: '#ff6a1a', emit: '#ff5a12', emitStrength: 4.5, density: 2.6, move: 0.22, playerSolid: false, debris: 'LAVA' }],
   ['WOOD', { name: 'Oak Wood', kind: Kind.Struct, rclass: RClass.Opaque, color: '#6e4b2d', colorVar: 0.25, flam: 0.03, burnInto: 'BURNING_WOOD', debris: 'LOOSE_WOOD', hardness: 0.3 }],
   ['LEAVES', { name: 'Leaves', kind: Kind.Struct, rclass: RClass.Opaque, color: '#3f8a2c', colorVar: 0.35, flam: 0.25, burnInto: 'FIRE', debris: 'LEAF_LITTER', hardness: 0.02 }],
   ['LOOSE_WOOD', { name: 'Splintered Wood', kind: Kind.Granular, rclass: RClass.Opaque, color: '#7f5a37', colorVar: 0.3, density: 0.6, flam: 0.05, burnInto: 'EMBER', debris: 'LOOSE_WOOD', hardness: 0.1 }],

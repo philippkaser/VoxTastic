@@ -213,10 +213,17 @@ input:focus {
   margin-top: 20px;
   color: var(--muted);
   font-size: 12px;
-  line-height: 1.8;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
 }
 .controls-mini span {
+  white-space: nowrap;
+}
+.controls-mini b {
   color: var(--gold);
+  font-weight: 600;
 }
 
 /* ---------------- loading ---------------- */

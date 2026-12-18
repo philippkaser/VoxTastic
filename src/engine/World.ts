@@ -43,6 +43,7 @@ export interface StreamCmd {
   count: number;
   mat: number;
   spread: number;
+  radius?: number;
 }
 
 export interface SimFrameInput {
@@ -417,7 +418,7 @@ export class World {
       su[9] = 2;
       su[10] = (Math.random() * 4294967295) >>> 0;
       su[11] = 0;
-      sf.set([s.spread, 1.2, 0, 0], 12);
+      sf.set([s.spread, s.speed * inp.dt + 0.8, s.radius ?? 1.1, 0], 12);
       q.writeBuffer(this.streamParams, 0, this.streamData);
     }
   }
@@ -438,7 +439,7 @@ export class World {
     if (inp.stream) {
       pass.setPipeline(P.stream);
       pass.setBindGroup(0, this.groups.stream, [0]);
-      pass.dispatchWorkgroups(1);
+      pass.dispatchWorkgroups(Math.ceil(inp.stream.count / 64));
     }
 
     pass.setPipeline(P.particleUpdate);

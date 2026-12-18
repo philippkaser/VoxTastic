@@ -281,6 +281,39 @@ fn smoothIrr(cell: vec3i, face: u32, pos: vec3f) -> vec4f {
   return acc / ws;
 }
 
+// Per-vertex voxel ambient occlusion, interpolated across the face.
+fn aoSolid(c: vec3i) -> f32 {
+  let w = voxAt(c);
+  let rc = matRClass(vmat(w));
+  return select(0.0, 1.0, rc == RC_OPAQUE && !visParticle(w));
+}
+fn cornerAO(s1: f32, s2: f32, c: f32) -> f32 {
+  if (s1 + s2 > 1.5) { return 0.0; }
+  return (3.0 - s1 - s2 - c) / 3.0;
+}
+fn voxelAO(cell: vec3i, face: u32, pos: vec3f) -> f32 {
+  let a = face / 2u;
+  let ua = (a + 1u) % 3u;
+  let va = (a + 2u) % 3u;
+  let base = cell + faceNormalI(face);
+  var eu = vec3i(0);
+  eu[ua] = 1;
+  var ev = vec3i(0);
+  ev[va] = 1;
+  let um = aoSolid(base - eu);
+  let up = aoSolid(base + eu);
+  let vm = aoSolid(base - ev);
+  let vp = aoSolid(base + ev);
+  let a00 = cornerAO(um, vm, aoSolid(base - eu - ev));
+  let a10 = cornerAO(up, vm, aoSolid(base + eu - ev));
+  let a01 = cornerAO(um, vp, aoSolid(base - eu + ev));
+  let a11 = cornerAO(up, vp, aoSolid(base + eu + ev));
+  let fu = clamp(pos[ua] - f32(cell[ua]), 0.0, 1.0);
+  let fv = clamp(pos[va] - f32(cell[va]), 0.0, 1.0);
+  let ao = mix(mix(a00, a10, fu), mix(a01, a11, fu), fv);
+  return ao * ao * (3.0 - 2.0 * ao);
+}
+
 // ---------------------------------------------------------------- sampling
 fn cosineDir(n: vec3f, s: ptr<function, u32>) -> vec3f {
   let u1 = rnd(s);
@@ -496,7 +529,8 @@ fn shadePrimary(h: TraceResult, ro: vec3f, rd: vec3f, doGI: bool, s: ptr<functio
   else if (giSample.x >= 0.0) { ind = giSample * 0.5 + fallbackAmbient(n) * 0.5; }
   else { ind = fallbackAmbient(n); }
 
-  var col = alb * (F.sunColor * direct + ind + pointLights(pos, n)) + em;
+  let ao = mix(0.5, 1.0, voxelAO(h.cell, h.face, pos));
+  var col = alb * (F.sunColor * direct + ind * ao + pointLights(pos, n) * mix(1.0, ao, 0.5)) + em;
 
   // foliage translucency
   let kind = matKind(m);

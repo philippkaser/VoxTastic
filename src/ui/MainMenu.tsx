@@ -85,8 +85,19 @@ export function MainMenu({ onStart, supported, initial }: Props) {
           Enter the realm
         </button>
         <div className="controls-mini">
-          <span>WASD</span> move · <span>Space</span> jump · <span>F</span> levitate · <span>1–0</span> spells · <span>LMB/RMB</span> cast ·{' '}
-          <span>Q</span> blink · <span>Esc</span> menu
+          {[
+            ['WASD', 'move'],
+            ['Space', 'jump'],
+            ['F', 'levitate'],
+            ['1–0', 'spells'],
+            ['LMB/RMB', 'cast'],
+            ['Q', 'blink'],
+            ['Esc', 'grimoire'],
+          ].map(([k, v]) => (
+            <span key={k}>
+              <b>{k}</b> {v}
+            </span>
+          ))}
         </div>
       </div>
     </div>
