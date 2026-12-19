@@ -1,12 +1,46 @@
 export type WorldSize = 'small' | 'medium' | 'large' | 'huge';
 export type Quality = 'low' | 'medium' | 'high' | 'ultra';
+/** Voxels per 25 cm. Everything in the game is authored in 25 cm "units" and multiplied by this. */
+export type Detail = 1 | 2 | 3;
 
-export const WORLD_SIZES: Record<WorldSize, { wx: number; wy: number; wz: number; label: string }> = {
-  small: { wx: 256, wy: 128, wz: 256, label: 'Islet (256²)' },
-  medium: { wx: 512, wy: 128, wz: 512, label: 'Isle (512²)' },
-  large: { wx: 768, wy: 128, wz: 768, label: 'Archipelago (768²)' },
-  huge: { wx: 1024, wy: 128, wz: 1024, label: 'Realm (1024²)' },
+/** Physical world footprints, in 25 cm units (the world is 128 units = 32 m tall). */
+export const WORLD_SIZES: Record<WorldSize, { units: number; label: string }> = {
+  small: { units: 256, label: 'Islet · 64 m' },
+  medium: { units: 384, label: 'Isle · 96 m' },
+  large: { units: 512, label: 'Archipelago · 128 m' },
+  huge: { units: 768, label: 'Realm · 192 m' },
 };
+
+export const DETAILS: Record<Detail, { label: string; hint: string }> = {
+  1: { label: 'Classic · 25 cm voxels', hint: 'Chunky, lightest on the GPU' },
+  2: { label: 'Fine · 12.5 cm voxels', hint: '8× the voxels of Classic' },
+  3: { label: 'Ultra · 8 cm voxels', hint: '27× the voxels of Classic' },
+};
+
+export interface WorldShape {
+  wx: number;
+  wy: number;
+  wz: number;
+  vs: number;
+}
+
+const r32 = (x: number) => Math.max(32, Math.round(x / 32) * 32);
+
+export function worldShape(size: WorldSize, detail: Detail): WorldShape {
+  const u = WORLD_SIZES[size].units;
+  return { wx: r32(u * detail), wy: r32(128 * detail), wz: r32(u * detail), vs: detail };
+}
+
+/** Bytes of the one big voxel buffer (the binding that hits GPU limits first). */
+export function voxelBytes(s: WorldShape): number {
+  return s.wx * s.wy * s.wz * 4;
+}
+
+/** Hard limits of the packed GI cache key (10 bits x/z, 8 bits y, after GI grouping). */
+export function shapeSupported(s: WorldShape): boolean {
+  const g = s.vs > 1 ? 2 : 1;
+  return s.wx / g <= 1024 && s.wz / g <= 1024 && s.wy / g <= 256;
+}
 
 export interface QualityPreset {
   renderScale: number;
@@ -71,5 +105,6 @@ export function defaultSettings(q: Quality = 'high'): Settings {
 
 export interface WorldParams {
   size: WorldSize;
+  detail: Detail;
   seed: number;
 }

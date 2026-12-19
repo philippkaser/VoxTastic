@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { QUALITY, type Quality, type Settings } from '../engine/config';
 import { SPELLS } from '../engine/Spells';
-import { SPELL_ICONS } from './icons';
+import { SpellIcon } from './icons';
 
 interface Props {
   settings: Settings;
@@ -38,12 +38,12 @@ export function PauseMenu({ settings: s, onChange, onResume, onQuit }: Props) {
   const [tab, setTab] = useState<Tab>('spells');
   return (
     <div className="pause-root" onClick={(e) => e.target === e.currentTarget && onResume()}>
-      <div className="pause-panel">
+      <div className="pause-panel vx-panel">
         <div className="pause-head">
           <h2>Grimoire</h2>
           <div className="tabs">
             {(['spells', 'graphics', 'world', 'controls'] as Tab[]).map((t) => (
-              <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
+              <button key={t} className={`vx-btn tab ${tab === t ? 'on' : ''}`} onClick={() => setTab(t)}>
                 {t}
               </button>
             ))}
@@ -53,8 +53,10 @@ export function PauseMenu({ settings: s, onChange, onResume, onQuit }: Props) {
           {tab === 'spells' && (
             <div className="spell-list">
               {SPELLS.map((sp) => (
-                <div className="spell-card" key={sp.id} style={{ ['--c' as string]: sp.color }}>
-                  <div className="icon">{SPELL_ICONS[sp.id](sp.color)}</div>
+                <div className="spell-card vx-inset" key={sp.id} style={{ ['--c' as string]: sp.color }}>
+                  <div className="icon">
+                    <SpellIcon id={sp.id} color={sp.color} />
+                  </div>
                   <div>
                     <h4>
                       <kbd>{sp.key}</kbd> {sp.name}
@@ -155,10 +157,10 @@ export function PauseMenu({ settings: s, onChange, onResume, onQuit }: Props) {
           )}
         </div>
         <div className="pause-foot">
-          <button className="ghost" onClick={onQuit}>
+          <button className="vx-btn ghost" onClick={onQuit}>
             New world
           </button>
-          <button className="primary" onClick={onResume}>
+          <button className="vx-btn primary" onClick={onResume}>
             Resume
           </button>
         </div>

@@ -1,5 +1,6 @@
 // Hand-drawn SVG spell glyphs.
 import type { JSX } from 'react';
+import { PixelIcon } from './voxel';
 
 const S = (p: { children: React.ReactNode; color: string }) => (
   <svg viewBox="0 0 48 48" width="100%" height="100%" fill="none" stroke={p.color} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
@@ -74,3 +75,13 @@ export const SPELL_ICONS: Record<string, (color: string) => JSX.Element> = {
     </S>
   ),
 };
+
+
+/** The spell glyph snapped to a pixel grid (voxel-style sprite). */
+export function SpellIcon({ id, color }: { id: string; color: string }) {
+  return (
+    <PixelIcon id={id} color={color}>
+      {SPELL_ICONS[id](color)}
+    </PixelIcon>
+  );
+}

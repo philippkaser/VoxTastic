@@ -2,6 +2,7 @@
 import { MAT } from './materials';
 import type { EditCmd, ProjSpawn, StreamCmd } from './World';
 import type { Audio } from './Audio';
+import { u, VS } from './scale';
 
 export type V3 = [number, number, number];
 
@@ -55,11 +56,15 @@ export interface SpellDef {
 const add = (a: V3, b: V3, s = 1): V3 => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
 const scale = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s];
 
+/** Particles per frame for a conjured stream: more, smaller voxels at fine sizes (but not the full VS^3). */
+const streamCount = (n: number) => Math.round(n * Math.min(VS * VS, 6));
+
 const PK = { FIREBALL: 1, METEOR: 2, WATER: 3, LAVA: 4, FROST: 5, SEED: 6, ARCANE: 7 };
 export const E = { EXPLODE: 1, FILL: 2, FREEZE: 3, RIP: 4, SPRAY: 5, LIGHTNING: 6, TREE: 7, GROW: 8 };
 
+// All distances / speeds below are written in 25 cm units; u() converts to voxels.
 function needTarget(c: SpellCtx, max = 500): ProbeHit | null {
-  if (!c.target || !c.target.hit || c.target.dist > max) {
+  if (!c.target || !c.target.hit || c.target.dist > u(max)) {
     c.audio.fizzle();
     c.toast('No target in sight');
     return null;
@@ -72,12 +77,12 @@ export const SPELLS: SpellDef[] = [
     id: 'fireball', name: 'Fireball', key: '1', color: '#ff7a2a', glow: [1, 0.45, 0.12], cost: 10, cooldown: 0.28,
     primary: 'Hurl an exploding fireball', secondary: 'Arcane bolt (no fire)', secondaryCost: 8,
     cast(c) {
-      c.spawn({ kind: PK.FIREBALL, pos: add(c.hand, c.fwd, 1.5), vel: add(scale(c.fwd, 78), c.up, 2), life: 5 });
+      c.spawn({ kind: PK.FIREBALL, pos: add(c.hand, c.fwd, u(1.5)), vel: add(scale(c.fwd, u(78)), c.up, u(2)), life: 5 });
       c.audio.whoosh(1);
       return true;
     },
     alt(c) {
-      c.spawn({ kind: PK.ARCANE, pos: add(c.hand, c.fwd, 1.5), vel: scale(c.fwd, 110), life: 3 });
+      c.spawn({ kind: PK.ARCANE, pos: add(c.hand, c.fwd, u(1.5)), vel: scale(c.fwd, u(110)), life: 3 });
       c.audio.zap();
       return true;
     },
@@ -101,10 +106,10 @@ export const SPELLS: SpellDef[] = [
       const dx = c.fwd[0];
       const dz = c.fwd[2];
       const l = Math.hypot(dx, dz) || 1;
-      const start: V3 = [t.point[0] - (dx / l) * 70, 210, t.point[2] - (dz / l) * 70];
+      const start: V3 = [t.point[0] - (dx / l) * u(70), u(210), t.point[2] - (dz / l) * u(70)];
       const dir: V3 = [t.point[0] - start[0], t.point[1] - start[1], t.point[2] - start[2]];
       const dl = Math.hypot(...dir);
-      c.spawn({ kind: PK.METEOR, pos: start, vel: scale(dir, 95 / dl), life: 8 });
+      c.spawn({ kind: PK.METEOR, pos: start, vel: scale(dir, u(95) / dl), life: 8 });
       c.audio.whoosh(0.4);
       c.toast('A meteor approaches...');
       return true;
@@ -114,7 +119,7 @@ export const SPELLS: SpellDef[] = [
     id: 'disintegrate', name: 'Disintegrate', key: '4', color: '#c77dff', glow: [0.75, 0.4, 1], cost: 18, channel: true, cooldown: 0,
     primary: 'Hold: arcane beam that shreds matter into debris',
     hold(c) {
-      c.beam(c.hand, c.fwd, 180);
+      c.beam(c.hand, c.fwd, u(180));
     },
   },
   {
@@ -122,18 +127,19 @@ export const SPELLS: SpellDef[] = [
     primary: 'Hold: rip matter from the target into a vortex — release to hurl it',
     secondary: 'Drop the vortex gently',
     hold(c) {
-      const center = add(c.eye, c.fwd, 15);
+      const center = add(c.eye, c.fwd, u(15));
       c.attract(center, 1);
-      if (c.target && c.target.hit && c.target.dist < 70) {
-        c.edit({ type: E.RIP, center: add(c.target.point, c.target.normal, -0.6), radius: 2.6, power: 0.06 });
+      if (c.target && c.target.hit && c.target.dist < u(70)) {
+        // a bigger bite at fine voxel sizes keeps the pull rate (in volume) roughly constant
+        c.edit({ type: E.RIP, center: add(c.target.point, c.target.normal, -u(0.6)), radius: u(2.6), power: 0.06 / Math.sqrt(VS) });
       }
     },
     end(c) {
-      c.release(scale(c.fwd, 90));
+      c.release(scale(c.fwd, u(90)));
       c.audio.whoosh(0.7);
     },
     alt(c) {
-      c.release([0, -2, 0]);
+      c.release([0, -u(2), 0]);
       return true;
     },
   },
@@ -141,10 +147,10 @@ export const SPELLS: SpellDef[] = [
     id: 'water', name: 'Tidecall', key: '6', color: '#3fa0ff', glow: [0.25, 0.55, 1], cost: 7, channel: true, cooldown: 0,
     primary: 'Hold: conjure a torrent of water', secondary: 'Water orb', secondaryCost: 14,
     hold(c) {
-      c.stream({ origin: add(c.hand, c.fwd, 1.6), dir: c.fwd, speed: 48, count: 64, mat: MAT.WATER, spread: 0.05, radius: 1.3 });
+      c.stream({ origin: add(c.hand, c.fwd, u(1.6)), dir: c.fwd, speed: u(48), count: streamCount(64), mat: MAT.WATER, spread: 0.05, radius: u(1.3) });
     },
     alt(c) {
-      c.spawn({ kind: PK.WATER, pos: add(c.hand, c.fwd, 1.5), vel: add(scale(c.fwd, 60), c.up, 4), life: 5 });
+      c.spawn({ kind: PK.WATER, pos: add(c.hand, c.fwd, u(1.5)), vel: add(scale(c.fwd, u(60)), c.up, u(4)), life: 5 });
       c.audio.whoosh(1.3);
       return true;
     },
@@ -153,12 +159,12 @@ export const SPELLS: SpellDef[] = [
     id: 'sand', name: 'Earthshaper', key: '7', color: '#e2c17a', glow: [0.9, 0.75, 0.4], cost: 6, channel: true, cooldown: 0,
     primary: 'Hold: pour a stream of sand', secondary: 'Raise a stone pillar', secondaryCost: 16,
     hold(c) {
-      c.stream({ origin: add(c.hand, c.fwd, 1.6), dir: c.fwd, speed: 42, count: 48, mat: MAT.SAND, spread: 0.04, radius: 1.1 });
+      c.stream({ origin: add(c.hand, c.fwd, u(1.6)), dir: c.fwd, speed: u(42), count: streamCount(48), mat: MAT.SAND, spread: 0.04, radius: u(1.1) });
     },
     alt(c) {
       const t = needTarget(c, 120);
       if (!t) return false;
-      c.edit({ type: E.FILL, mat: MAT.STONE, center: add(t.point, [0, -2, 0]), radius: 2.6, dir: [0, 16, 0] });
+      c.edit({ type: E.FILL, mat: MAT.STONE, center: add(t.point, [0, -u(2), 0]), radius: u(2.6), dir: [0, u(16), 0] });
       c.audio.rumble();
       return true;
     },
@@ -167,10 +173,10 @@ export const SPELLS: SpellDef[] = [
     id: 'lava', name: 'Magma Surge', key: '8', color: '#ff5512', glow: [1, 0.35, 0.05], cost: 9, channel: true, cooldown: 0,
     primary: 'Hold: spew molten lava', secondary: 'Lava bomb', secondaryCost: 18,
     hold(c) {
-      c.stream({ origin: add(c.hand, c.fwd, 1.8), dir: c.fwd, speed: 38, count: 32, mat: MAT.LAVA, spread: 0.06, radius: 1.0 });
+      c.stream({ origin: add(c.hand, c.fwd, u(1.8)), dir: c.fwd, speed: u(38), count: streamCount(32), mat: MAT.LAVA, spread: 0.06, radius: u(1.0) });
     },
     alt(c) {
-      c.spawn({ kind: PK.LAVA, pos: add(c.hand, c.fwd, 1.5), vel: add(scale(c.fwd, 55), c.up, 6), life: 5 });
+      c.spawn({ kind: PK.LAVA, pos: add(c.hand, c.fwd, u(1.5)), vel: add(scale(c.fwd, u(55)), c.up, u(6)), life: 5 });
       c.audio.whoosh(0.8);
       return true;
     },
@@ -179,12 +185,12 @@ export const SPELLS: SpellDef[] = [
     id: 'frost', name: 'Frost Nova', key: '9', color: '#a9e6ff', glow: [0.55, 0.85, 1], cost: 16, cooldown: 0.4,
     primary: 'Frost orb: freezes water, quenches fire & lava', secondary: 'Nova around yourself', secondaryCost: 24,
     cast(c) {
-      c.spawn({ kind: PK.FROST, pos: add(c.hand, c.fwd, 1.5), vel: add(scale(c.fwd, 65), c.up, 3), life: 5 });
+      c.spawn({ kind: PK.FROST, pos: add(c.hand, c.fwd, u(1.5)), vel: add(scale(c.fwd, u(65)), c.up, u(3)), life: 5 });
       c.audio.whoosh(1.6);
       return true;
     },
     alt(c) {
-      c.edit({ type: E.FREEZE, center: add(c.playerFeet, [0, 2, 0]), radius: 14 });
+      c.edit({ type: E.FREEZE, center: add(c.playerFeet, [0, u(2), 0]), radius: u(14) });
       c.audio.freeze(0);
       return true;
     },
@@ -193,12 +199,12 @@ export const SPELLS: SpellDef[] = [
     id: 'growth', name: 'Verdant Growth', key: '0', color: '#6dff7a', glow: [0.4, 1, 0.4], cost: 22, cooldown: 0.8,
     primary: 'Plant a seed of life: a tree springs up and the land heals', secondary: 'Heal the land around you', secondaryCost: 12,
     cast(c) {
-      c.spawn({ kind: PK.SEED, pos: add(c.hand, c.fwd, 1.5), vel: add(scale(c.fwd, 45), c.up, 6), life: 5 });
+      c.spawn({ kind: PK.SEED, pos: add(c.hand, c.fwd, u(1.5)), vel: add(scale(c.fwd, u(45)), c.up, u(6)), life: 5 });
       c.audio.whoosh(1.8);
       return true;
     },
     alt(c) {
-      c.edit({ type: E.GROW, center: c.playerFeet, radius: 16 });
+      c.edit({ type: E.GROW, center: c.playerFeet, radius: u(16) });
       c.audio.chime();
       return true;
     },
@@ -278,11 +284,11 @@ export class SpellSystem {
     }
     if (input.blink && this.blinkCooldown <= 0) {
       const t = c.target;
-      if (t && t.hit && t.dist < 90) {
+      if (t && t.hit && t.dist < u(90)) {
         if (this.creative || this.mana >= 15) {
           this.pay(15);
           this.blinkCooldown = 0.5;
-          c.blink(add(t.point, t.normal, 0.6));
+          c.blink(add(t.point, t.normal, u(0.6)));
           c.audio.zap();
         }
       } else {

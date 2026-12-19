@@ -8,8 +8,10 @@ import { Input } from './Input';
 import { Audio } from './Audio';
 import { SPELLS, SpellSystem, type SpellCtx, type ProbeHit, type V3 } from './Spells';
 import { computeSky } from './sky';
-import { WORLD_SIZES, QUALITY, type Settings, type WorldParams } from './config';
+import { QUALITY, worldShape, voxelBytes, type Settings, type WorldParams } from './config';
+import { setVoxelScale, VS } from './scale';
 import { materialName } from './materials';
+import { GpuTimer } from './GpuTimer';
 
 export interface HudState {
   fps: number;
@@ -34,6 +36,8 @@ export interface HudState {
   hazard: string;
   dead: boolean;
   gpuName: string;
+  /** Smoothed GPU milliseconds per pass group (only with timestamp-query support). */
+  gpuMs: { sim: number; trace: number; post: number } | null;
 }
 
 export interface EngineCallbacks {
@@ -85,6 +89,7 @@ export class Engine {
   private target: ProbeHit | null = null;
   private fpsAcc = { t: 0, n: 0, fps: 0, ms: 0 };
   private hudTimer = 0;
+  private timer: GpuTimer | null = null;
   private stats = { particles: 0, active: 0, fire: 0 };
   private shake = 0;
   private boltState: { target: V3; seed: number; age: number } | null = null;
@@ -122,21 +127,25 @@ export class Engine {
     this.gpu.onError = (m) => this.cb.onError(m);
     const info = (this.gpu.adapter as GPUAdapter & { info?: GPUAdapterInfo }).info;
     this.gpuName = info ? [info.vendor, info.architecture, info.description].filter(Boolean).join(' ') : '';
-    const ws = WORLD_SIZES[this.params.size];
-    const voxelBytes = ws.wx * ws.wy * ws.wz * 4;
-    if (voxelBytes > this.gpu.maxStorageBinding) {
+    const ws = worldShape(this.params.size, this.params.detail ?? 2);
+    setVoxelScale(ws.vs);
+    const bytes = voxelBytes(ws);
+    const limit = Math.min(this.gpu.maxStorageBinding, this.gpu.device.limits.maxBufferSize);
+    if (bytes > limit) {
       throw new Error(
-        `This world size needs ${(voxelBytes / 2 ** 20).toFixed(0)} MB in one buffer, but your GPU allows ${(this.gpu.maxStorageBinding / 2 ** 20).toFixed(0)} MB. Pick a smaller world.`,
+        `This world needs ${(bytes / 2 ** 20).toFixed(0)} MB in one buffer, but your GPU allows ${(limit / 2 ** 20).toFixed(0)} MB. Pick a smaller world or a coarser voxel size.`,
       );
     }
+    const giGroups = ws.wx / (ws.vs > 1 ? 2 : 1);
     const dims = {
       wx: ws.wx,
       wy: ws.wy,
       wz: ws.wz,
+      vs: ws.vs,
       seed: this.params.seed >>> 0,
       seaLevel: Math.round(ws.wy * 0.28),
-      cacheSize: ws.wx >= 768 ? 1 << 21 : 1 << 20,
-      particleCount: 1 << 18,
+      cacheSize: giGroups >= 768 ? 1 << 21 : 1 << 20,
+      particleCount: ws.vs > 1 ? 1 << 19 : 1 << 18,
     };
     onProgress(0.05, 'Weaving shaders');
     const sh = buildShaders(dims);
@@ -283,9 +292,9 @@ export class Engine {
     const eye = this.player ? this.player.eyePos() : ([0, 0, 0] as V3);
     const b = this.player ? this.player.basis() : { fwd: [0, 0, 1] as V3, right: [1, 0, 0] as V3, up: [0, 1, 0] as V3 };
     const hand: V3 = [
-      eye[0] + b.fwd[0] * 1.2 + b.right[0] * 0.7 - b.up[0] * 0.6,
-      eye[1] + b.fwd[1] * 1.2 + b.right[1] * 0.7 - b.up[1] * 0.6,
-      eye[2] + b.fwd[2] * 1.2 + b.right[2] * 0.7 - b.up[2] * 0.6,
+      eye[0] + (b.fwd[0] * 1.2 + b.right[0] * 0.7 - b.up[0] * 0.6) * VS,
+      eye[1] + (b.fwd[1] * 1.2 + b.right[1] * 0.7 - b.up[1] * 0.6) * VS,
+      eye[2] + (b.fwd[2] * 1.2 + b.right[2] * 0.7 - b.up[2] * 0.6) * VS,
     ];
     return {
       eye,
@@ -313,7 +322,7 @@ export class Engine {
         p.pos = [to[0], to[1], to[2]];
         p.vel = [0, 0, 0];
         // nudge out of geometry
-        for (let i = 0; i < 12 && p.collides(p.pos[0], p.pos[1], p.pos[2]); i++) p.pos[1] += 0.5;
+        for (let i = 0; i < 12 && p.collides(p.pos[0], p.pos[1], p.pos[2]); i++) p.pos[1] += 0.5 * VS;
       },
       audio: this.audio,
       toast: (m) => this.cb.onToast(m),
@@ -482,7 +491,7 @@ export class Engine {
       underwater: this.underwater,
       fog: s.fog,
       giStride: s.giStride || q.giStride,
-      giDistance: s.giDistance || q.giDistance,
+      giDistance: (s.giDistance || q.giDistance) * VS,
       smoothGI: s.smoothGI,
       wind: [14, 6],
     });
@@ -502,8 +511,11 @@ export class Engine {
 
     const dev = this.gpu.device;
     const enc = dev.createCommandEncoder({ label: 'frame' });
-    if (!DEBUG.has('nosim')) this.world.encodeSim(enc, inp);
-    if (!DEBUG.has('norender')) this.renderer.encode(enc, this.targetView());
+    if (!this.timer && this.gpu.timestamps) this.timer = new GpuTimer(dev);
+    const timer = this.timer;
+    if (!DEBUG.has('nosim')) this.world.encodeSim(enc, inp, timer?.writes('sim'));
+    if (!DEBUG.has('norender')) this.renderer.encode(enc, this.targetView(), timer ?? undefined);
+    const timed = timer?.resolve(enc) ?? false;
     if (stage) {
       enc.copyBufferToBuffer(this.world.occ, 0, stage.buf, 0, OCC_BYTES);
       enc.copyBufferToBuffer(this.renderer.probe, 0, stage.buf, PROBE_OFF, 32);
@@ -514,6 +526,7 @@ export class Engine {
       stage.busy = true;
     }
     dev.queue.submit([enc.finish()]);
+    if (timed) timer!.read();
     this.inflight++;
     dev.queue.onSubmittedWorkDone().then(
       () => this.inflight--,
@@ -532,7 +545,7 @@ export class Engine {
       this.hudTimer = 0.1;
       this.publishHud();
     }
-    this.audio.ambience(this.stats.fire, Math.max(0, (p.pos[1] - 60) / 60) + 0.3, this.waterNear);
+    this.audio.ambience(this.stats.fire, Math.max(0, (p.pos[1] / VS - 60) / 60) + 0.3, this.waterNear);
   }
 
   private latestFrame = 0;
@@ -625,7 +638,7 @@ export class Engine {
         const pos: V3 = [mf[o + 1], mf[o + 2], mf[o + 3]];
         const a = mf[o + 4];
         const bb = mf[o + 5];
-        const d = len(sub(pos, eye));
+        const d = len(sub(pos, eye)) / VS; // audio and shake work in units
         switch (kind) {
           case 1:
             this.audio.explosion(d, a);
@@ -694,8 +707,8 @@ export class Engine {
       selected: this.spells.selected,
       cooldowns: this.spells.cooldowns.map((c, i) => (SPELLS[i].cooldown > 0 ? c / SPELLS[i].cooldown : 0)),
       channeling: this.spells.channeling,
-      target: t && t.hit && t.dist < 400 ? materialName(t.mat) : '',
-      targetDist: t ? t.dist : 0,
+      target: t && t.hit && t.dist < 400 * VS ? materialName(t.mat) : '',
+      targetDist: t ? t.dist / VS : 0,
       flying: p.flying,
       creative: this.spells.creative,
       timeOfDay: this.time,
@@ -708,6 +721,7 @@ export class Engine {
       hazard,
       dead: p.health <= 0,
       gpuName: this.gpuName,
+      gpuMs: this.timer ? { ...this.timer.ms } : null,
     });
   }
 }

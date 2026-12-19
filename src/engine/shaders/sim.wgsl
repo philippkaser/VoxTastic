@@ -393,7 +393,11 @@ fn support(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li
         if (isAnchorW(ww)) { best = 0u; break; }
         if (isStructW(ww)) { best = min(best, vsupport(ww)); }
       }
-      let ns = min(best + 1u, 127u);
+      // At fine voxel scales only every other cell along a path counts (a 6-connected step always flips
+      // parity), so the 7-bit distance covers trees twice as many voxels long.
+      let wc = origin + cells[k];
+      let inc = select(1u, u32((wc.x + wc.y + wc.z) & 1), VS > 1.0);
+      let ns = min(best + inc, 127u);
       nw[k] = withSupport(cw, ns);
     }
     workgroupBarrier();
@@ -406,7 +410,7 @@ fn support(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li
     if (isStructW(cw) && vsupport(cw) >= SUPPORT_LIMIT) {
       // broke loose: becomes a falling debris particle
       var s = pcg(vidx(c) ^ P.seed);
-      let v = vec3f((rnd(&s) - 0.5) * 3.0, rnd(&s) * 1.5, (rnd(&s) - 0.5) * 3.0);
+      let v = vec3f((rnd(&s) - 0.5) * 3.0, rnd(&s) * 1.5, (rnd(&s) - 0.5) * 3.0) * VS;
       spawnParticle(c, withSupport(cw, 0u), v, PMODE_BALLISTIC);
       continue;
     }
@@ -418,10 +422,78 @@ fn support(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li
   }
 }
 
-// ===================== Brick occupancy recount =====================
+// ===================== Brick summaries (count, mask, uniformity, chunk counts) =====================
+// Shared by the per-frame recount (active bricks) and the one-off pass after world generation.
+//#entry summary
+var<workgroup> sCnt: atomic<u32>;
+var<workgroup> sFire: atomic<u32>;
+var<workgroup> sFluid: atomic<u32>;
+var<workgroup> sKeyMin: atomic<u32>;
+var<workgroup> sKeyMax: atomic<u32>;
+var<workgroup> sMask: array<atomic<u32>, 16>;
+
+// 64 threads x 8 voxels (one x-row each) summarise brick b. Returns nothing; results land in workgroup vars.
+fn summarizeBrick(b: u32, li: u32) {
+  if (li == 0u) {
+    atomicStore(&sCnt, 0u); atomicStore(&sFire, 0u); atomicStore(&sFluid, 0u);
+    atomicStore(&sKeyMin, 0xFFFFFFFFu); atomicStore(&sKeyMax, 0u);
+  }
+  if (li < 16u) { atomicStore(&sMask[li], 0u); }
+  workgroupBarrier();
+  var c = 0u;
+  var f = 0u;
+  var fl = 0u;
+  var bits = 0u;
+  var kmin = 0xFFFFFFFFu;
+  var kmax = 0u;
+  for (var k = 0u; k < 8u; k++) {
+    let w = atomicLoad(&voxA[(b << 9u) + li * 8u + k]);
+    let m = vmat(w);
+    let key = w & 0x800000FFu;
+    kmin = min(kmin, key);
+    kmax = max(kmax, key);
+    if (m != 0u) { c += 1u; bits |= 1u << k; }
+    if (m == MAT_FIRE || m == MAT_BURNING_WOOD) { f += 1u; }
+    if (m == MAT_LAVA) { fl |= 2u; }
+    if (m == MAT_WATER) { fl |= 1u; }
+  }
+  atomicAdd(&sCnt, c);
+  atomicAdd(&sFire, f);
+  atomicOr(&sFluid, fl);
+  atomicMin(&sKeyMin, kmin);
+  atomicMax(&sKeyMax, kmax);
+  if (bits != 0u) { atomicOr(&sMask[li >> 2u], bits << ((li & 3u) * 8u)); }
+  workgroupBarrier();
+}
+
+fn isWaterInfo(info: u32) -> bool { return (info & BI_UNIFORM) != 0u && ((info >> 16u) & 0xFFu) == MAT_WATER; }
+
+// Thread 0..15 write the mask; thread 0 writes the info word and keeps the chunk counters exact.
+fn storeSummary(b: u32, li: u32, fresh: bool) -> u32 {
+  if (li < 16u) { atomicStore(&bricks[MASK_OFF + b * 16u + li], atomicLoad(&sMask[li])); }
+  var info = 0u;
+  if (li == 0u) {
+    let n = atomicLoad(&sCnt);
+    let kmin = atomicLoad(&sKeyMin);
+    info = n;
+    if (kmin == atomicLoad(&sKeyMax) && (kmin & PARTICLE_BIT) == 0u) { info |= BI_UNIFORM | ((kmin & 0xFFu) << 16u); }
+    var old = 0u;
+    if (!fresh) { old = atomicLoad(&bricks[b]); }
+    atomicStore(&bricks[b], info);
+    let ci = CHUNK_OFF + chunkIndex(brickCoord(b) >> vec3u(2u));
+    let wasNE = (old & BI_COUNT) != 0u;
+    let isNE = (info & BI_COUNT) != 0u;
+    if (isNE && !wasNE) { atomicAdd(&bricks[ci], 1u); }
+    if (wasNE && !isNE) { atomicSub(&bricks[ci], 1u); }
+    let wasW = isWaterInfo(old);
+    let isW = isWaterInfo(info);
+    if (isW && !wasW) { atomicAdd(&bricks[ci], 0x10000u); }
+    if (wasW && !isW) { atomicSub(&bricks[ci], 0x10000u); }
+  }
+  return info;
+}
+
 //#entry recount
-var<workgroup> cnt: atomic<u32>;
-var<workgroup> fireCnt: atomic<u32>;
 var<workgroup> wgN2: u32;
 @compute @workgroup_size(64)
 fn recount(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
@@ -430,55 +502,28 @@ fn recount(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li
   let n = workgroupUniformLoad(&wgN2);
   if (listIdx >= n) { return; }
   let b = activeList[1u + listIdx];
-  if (li == 0u) { atomicStore(&cnt, 0u); atomicStore(&fireCnt, 0u); }
-  workgroupBarrier();
-  var c = 0u;
-  var f = 0u;
-  for (var k = 0u; k < 8u; k++) {
-    let w = atomicLoad(&voxA[(b << 9u) + li * 8u + k]);
-    let m = vmat(w);
-    if (m != 0u) { c += 1u; }
-    if (m == MAT_FIRE || m == MAT_BURNING_WOOD) { f += 1u; }
-  }
-  atomicAdd(&cnt, c);
-  atomicAdd(&fireCnt, f);
-  workgroupBarrier();
+  summarizeBrick(b, li);
+  storeSummary(b, li, false);
   if (li == 0u) {
-    bricks[b] = atomicLoad(&cnt);
-    let fc = atomicLoad(&fireCnt);
+    let fc = atomicLoad(&sFire);
     if (fc > 0u) {
       let bp = vec3f(brickCoord(b) * 8) + 4.0;
-      let d = length(bp - P.playerPos);
-      if (d < 64.0) { atomicAdd(&misc[M_FIRE], u32(f32(fc) * clamp(1.0 - d / 64.0, 0.0, 1.0))); }
+      let d = length(bp - P.playerPos) / VS;
+      if (d < 64.0) { atomicAdd(&misc[M_FIRE], u32(f32(fc) / (VS * VS) * clamp(1.0 - d / 64.0, 0.0, 1.0))); }
     }
   }
 }
 
-// ===================== Full brick count (after generation) =====================
 //#entry brickInit
-var<workgroup> cnt2: atomic<u32>;
-var<workgroup> fluid2: atomic<u32>;
 @compute @workgroup_size(64)
 fn brickInit(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
   let b = wg.x + wg.y * 1024u;
   if (b >= NUM_BRICKS) { return; }
-  if (li == 0u) { atomicStore(&cnt2, 0u); atomicStore(&fluid2, 0u); }
-  workgroupBarrier();
-  var c = 0u;
-  var fl = 0u;
-  for (var k = 0u; k < 8u; k++) {
-    let m = vmat(atomicLoad(&voxA[(b << 9u) + li * 8u + k]));
-    if (m != 0u) { c += 1u; }
-    if (m == MAT_LAVA) { fl |= 2u; }
-    if (m == MAT_WATER) { fl |= 1u; }
-  }
-  atomicAdd(&cnt2, c);
-  atomicOr(&fluid2, fl);
-  workgroupBarrier();
+  summarizeBrick(b, li);
+  let info = storeSummary(b, li, true);
   if (li == 0u) {
-    let n = atomicLoad(&cnt2);
-    let f = atomicLoad(&fluid2);
-    bricks[b] = n;
+    let n = info & BI_COUNT;
+    let f = atomicLoad(&sFluid);
     // let freshly generated lava and open water surfaces settle for a couple of seconds
     var stamp = 0u;
     if ((f & 2u) != 0u || ((f & 1u) != 0u && n < 512u)) { stamp = P.frame + 150u; }

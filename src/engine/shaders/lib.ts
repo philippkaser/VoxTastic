@@ -23,12 +23,20 @@ export interface ShaderConfig {
   seed: number;
   seaLevel: number;
   cacheSize: number;
+  vs: number;
 }
 
 export function header(c: ShaderConfig): string {
   const lines: string[] = [];
   lines.push(`const WX: i32 = ${c.wx};`, `const WY: i32 = ${c.wy};`, `const WZ: i32 = ${c.wz};`);
   lines.push(`const BX: i32 = ${c.wx / 8};`, `const BY: i32 = ${c.wy / 8};`, `const BZ: i32 = ${c.wz / 8};`);
+  // 32^3 chunks (4^3 bricks): coarsest level of the tracer's hierarchy
+  lines.push(`const CX: i32 = ${c.wx / 32};`, `const CY: i32 = ${c.wy / 32};`, `const CZ: i32 = ${c.wz / 32};`);
+  const nb = (c.wx / 8) * (c.wy / 8) * (c.wz / 8);
+  // the "bricks" buffer packs: brick info [nb] | 512-bit occupancy masks [nb * 16] | chunk counts
+  lines.push(`const MASK_OFF: u32 = ${nb}u;`, `const CHUNK_OFF: u32 = ${nb * 17}u;`);
+  // voxels per 25 cm unit; GI cache groups 2^GI_SHIFT voxels per axis
+  lines.push(`const VS: f32 = ${c.vs.toFixed(4)};`, `const GI_SHIFT: u32 = ${c.vs > 1 ? 1 : 0}u;`);
   lines.push(`const SEED: u32 = ${c.seed >>> 0}u;`, `const SEA_LEVEL: i32 = ${c.seaLevel};`);
   lines.push(`const CACHE_SIZE: u32 = ${c.cacheSize}u;`, `const CACHE_MASK: u32 = ${c.cacheSize - 1}u;`);
   lines.push(`const SKY_SCALE: f32 = 12.0;`);
@@ -76,8 +84,8 @@ export function buildShaders(c: ShaderConfig) {
     compactFinal: simBase + sim.compactFinal,
     step: simBase + sim.step,
     support: simBase + sim.support,
-    recount: simBase + sim.recount,
-    brickInit: simBase + sim.brickInit,
+    recount: simBase + sim.summary + sim.recount,
+    brickInit: simBase + sim.summary + sim.brickInit,
     occupancy: simBase + sim.occupancy,
     particleUpdate: simBase + parts.particleUpdate,
     stream: simBase + parts.stream,

@@ -14,19 +14,20 @@ var<workgroup> bbMax: vec3i;
 var<workgroup> wgValid: u32;
 var<workgroup> wgSnowy: u32;
 
+// Shapes are authored in 25 cm units and stored in voxels.
 fn addCapsule(a: vec3f, b: vec3f, ra: f32, rb: f32, m: u32) {
   if (nprims >= 64u) { return; }
-  prims[nprims] = Prim(vec4f(a, ra), vec4f(b, rb), vec4u(0u, m, 2u, 0u));
+  prims[nprims] = Prim(vec4f(a * VS, ra * VS), vec4f(b * VS, rb * VS), vec4u(0u, m, 2u, 0u));
   nprims += 1u;
 }
 fn addBlob(c: vec3f, r: f32, squash: f32, m: u32) {
   if (nprims >= 64u) { return; }
-  prims[nprims] = Prim(vec4f(c, r), vec4f(c, squash), vec4u(1u, m, 1u, 0u));
+  prims[nprims] = Prim(vec4f(c * VS, r * VS), vec4f(c * VS, squash), vec4u(1u, m, 1u, 0u));
   nprims += 1u;
 }
 fn addBox(mn: vec3f, mx: vec3f, m: u32) {
   if (nprims >= 64u) { return; }
-  prims[nprims] = Prim(vec4f(mn, 0.0), vec4f(mx, 0.0), vec4u(2u, m, 3u, 0u));
+  prims[nprims] = Prim(vec4f(mn * VS, 0.0), vec4f(mx * VS, 0.0), vec4u(2u, m, 3u, 0u));
   nprims += 1u;
 }
 
@@ -46,8 +47,9 @@ const T_GIANT: u32 = 6u;
 const T_BOULDER: u32 = 7u;
 const T_RUIN: u32 = 8u;
 
-fn buildTree(kind: u32, base: vec3f, s: ptr<function, u32>, scale: f32) {
-  let maxH = f32(WY) - base.y - 4.0;
+fn buildTree(kind: u32, baseVox: vec3f, s: ptr<function, u32>, scale: f32) {
+  let base = baseVox / VS; // everything below is in units
+  let maxH = f32(WY) / VS - base.y - 4.0;
   switch (kind) {
     case 0u, 6u: {
       let giant = kind == T_GIANT;
@@ -254,11 +256,11 @@ fn canOverwrite(cur: u32, m: u32, kind: u32) -> bool {
   return false;
 }
 
-fn fillPrims(li: u32) {
+fn fillPrims(first: u32, stride: u32) {
   let ext = bbMax - bbMin + vec3i(1);
   if (any(ext <= vec3i(0))) { return; }
   let n = u32(ext.x * ext.y * ext.z);
-  for (var i = li; i < n; i += 256u) {
+  for (var i = first; i < n; i += stride) {
     let lp = vec3i(i32(i) % ext.x, (i32(i) / ext.x) % ext.y, i32(i) / (ext.x * ext.y));
     let c = bbMin + lp;
     let p = vec3f(c) + 0.5;
@@ -275,7 +277,8 @@ fn fillPrims(li: u32) {
         let q = (p - P.a.xyz) / vec3f(P.a.w, P.a.w * P.b.w, P.a.w);
         let d0 = length(q);
         if (d0 < 1.4) {
-          let nz = gnoise3(p * 0.22 + vec3f(f32(k) * 3.1)) * 0.32;
+          var nz = gnoise3(p * (0.22 / VS) + vec3f(f32(k) * 3.1)) * 0.32;
+          if (VS > 1.0) { nz += gnoise3(p * 0.5 + vec3f(7.0)) * 0.1; } // leafy fine detail
           if (d0 + nz < 1.0) {
             let isStone = P.info.y == MAT_STONE || P.info.y == MAT_MOSS;
             if (isStone || u2f(hash3i(c)) > 0.1) {
@@ -300,7 +303,7 @@ fn fillPrims(li: u32) {
     if (!canOverwrite(cur, best, bestKind)) { continue; }
     var tint = u32(u2f(hash3i(c)) * 255.0);
     if (best == MAT_LEAVES || best == MAT_PINE_LEAVES || best == MAT_MAGIC_LEAVES || best == MAT_PALM_LEAVES) {
-      tint = u32(clamp(128.0 + gnoise3(p * 0.15) * 70.0 + (u2f(hash3i(c)) - 0.5) * 70.0, 0.0, 255.0));
+      tint = u32(clamp(128.0 + gnoise3(p * (0.15 / VS)) * 70.0 + (u2f(hash3i(c)) - 0.5) * 70.0, 0.0, 255.0));
     }
     wstore(vi, mkvox(best, 0u, tint));
   }

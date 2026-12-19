@@ -27,7 +27,7 @@ fn particleUpdate(@builtin(global_invocation_id) gid: vec3u) {
   var v = p.vel;
   if (mode == PMODE_ATTRACT) {
     if (P.release.w > 0.5) {
-      v = P.release.xyz + (vec3f(rnd(&s), rnd(&s), rnd(&s)) - 0.5) * 14.0;
+      v = P.release.xyz + (vec3f(rnd(&s), rnd(&s), rnd(&s)) - 0.5) * 14.0 * VS;
       mode = PMODE_BALLISTIC;
       age = 0u;
       bounces = 0u;
@@ -35,8 +35,8 @@ fn particleUpdate(@builtin(global_invocation_id) gid: vec3u) {
       let to = P.attractor.xyz - p.pos;
       let d = length(to);
       let dn = to / max(d, 1e-3);
-      let swirl = normalize(cross(dn, vec3f(0.0, 1.0, 0.0)) + vec3f(0.0, 0.3, 0.0)) * 18.0 * clamp(d / 5.0, 0.3, 1.2);
-      let desired = dn * min(d * 5.0, 55.0) + swirl;
+      let swirl = normalize(cross(dn, vec3f(0.0, 1.0, 0.0)) + vec3f(0.0, 0.3, 0.0)) * 18.0 * VS * clamp(d / (5.0 * VS), 0.3, 1.2);
+      let desired = dn * min(d * 5.0, 55.0 * VS) + swirl;
       v = mix(v, desired, 1.0 - exp(-dt * 5.0));
     } else {
       mode = PMODE_BALLISTIC;
@@ -49,7 +49,8 @@ fn particleUpdate(@builtin(global_invocation_id) gid: vec3u) {
 
   var disp = v * dt;
   let L = length(disp);
-  if (L > 7.0) { disp *= 7.0 / L; }
+  let maxDisp = 7.0 * VS;
+  if (L > maxDisp) { disp *= maxDisp / L; }
   let Ld = length(disp);
   var lastFree = c0;
   var blocked = false;
@@ -65,7 +66,7 @@ fn particleUpdate(@builtin(global_invocation_id) gid: vec3u) {
     var cell = c0;
     var tm = (vec3f(cell) + vec3f(max(stp, vec3i(0))) - p.pos) * inv;
     let dtv = abs(inv);
-    for (var k = 0; k < 16; k++) {
+    for (var k = 0; k < 64; k++) {
       var ax = 2;
       if (tm.x < tm.y && tm.x < tm.z) { ax = 0; } else if (tm.y < tm.z) { ax = 1; }
       let t = tm[ax];
@@ -93,7 +94,7 @@ fn particleUpdate(@builtin(global_invocation_id) gid: vec3u) {
     let speed = length(v);
     if (mode == PMODE_ATTRACT) {
       v[hitAxis] = -v[hitAxis] * 0.2;
-    } else if (liquid || hitLiquid || speed < 7.0 || bounces >= 3u || (hitAxis == 1 && v.y < 0.0 && v.y > -14.0)) {
+    } else if (liquid || hitLiquid || speed < 7.0 * VS || bounces >= 3u || (hitAxis == 1 && v.y < 0.0 && v.y > -14.0 * VS)) {
       deposit = true;
     } else {
       v[hitAxis] = -v[hitAxis] * 0.32;
@@ -119,6 +120,7 @@ fn particleUpdate(@builtin(global_invocation_id) gid: vec3u) {
     if (ok) {
       casStore(i0, myW, 0u);
       markActive(c0);
+      markActive(lastFree); // keep the destination brick's occupancy mask current
       owned = lastFree;
     } else {
       newPos = clamp(newPos, vec3f(c0) + 0.001, vec3f(c0) + 0.999);
@@ -149,7 +151,8 @@ struct StreamParams {
 @group(0) @binding(8) var<uniform> S: StreamParams;
 
 @compute @workgroup_size(64)
-fn stream(@builtin(local_invocation_index) li: u32) {
+fn stream(@builtin(global_invocation_id) gid: vec3u) {
+  let li = gid.x;
   if (f32(li) >= S.origin.w) { return; }
   var s = pcg(S.info.z * 31u + li * 7919u);
   let j = (vec3f(rnd(&s), rnd(&s), rnd(&s)) - 0.5) * 2.0 * S.spread.x;

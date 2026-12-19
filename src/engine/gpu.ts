@@ -19,6 +19,8 @@ export class GPUContext {
   format!: GPUTextureFormat;
   errors: string[] = [];
   lost = '';
+  /** True when the device was created with 'timestamp-query' (GPU pass timings in the stats overlay). */
+  timestamps = false;
   onError?: (msg: string) => void;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -43,7 +45,10 @@ export class GPUContext {
       maxComputeInvocationsPerWorkgroup: Math.min(L.maxComputeInvocationsPerWorkgroup, 256),
       maxComputeWorkgroupSizeX: Math.min(L.maxComputeWorkgroupSizeX, 256),
     };
-    this.device = await adapter.requestDevice({ requiredLimits: want, label: 'VoxTastic' });
+    const requiredFeatures: GPUFeatureName[] = [];
+    if (adapter.features.has('timestamp-query')) requiredFeatures.push('timestamp-query');
+    this.device = await adapter.requestDevice({ requiredLimits: want, requiredFeatures, label: 'VoxTastic' });
+    this.timestamps = this.device.features.has('timestamp-query');
     this.device.addEventListener('uncapturederror', (e) => {
       const msg = (e as GPUUncapturedErrorEvent).error.message;
       if (this.errors.length < 30) {

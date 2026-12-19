@@ -2,6 +2,7 @@
 import { GPUContext, texture2D } from './gpu';
 import type { ShaderSet } from './shaders/lib';
 import type { World } from './World';
+import type { GpuTimer } from './GpuTimer';
 
 export interface FrameData {
   camPos: number[];
@@ -327,11 +328,11 @@ export class Renderer {
     this.gpu.device.queue.writeBuffer(this.expoParams, 0, new Float32Array([dt, pd.exposureBias, 0.05, 12]));
   }
 
-  encode(enc: GPUCommandEncoder, target: GPUTextureView) {
+  encode(enc: GPUCommandEncoder, target: GPUTextureView, timer?: GpuTimer) {
     const parity = this.frameIndex & 1;
     const w = this.width;
     const h = this.height;
-    const pass = enc.beginComputePass({ label: 'render' });
+    const pass = enc.beginComputePass({ label: 'render', timestampWrites: timer?.writes('trace') });
     pass.setPipeline(this.pipes.skygen);
     pass.setBindGroup(0, this.groups.skygen);
     pass.dispatchWorkgroups(16, 8);
@@ -341,6 +342,26 @@ export class Renderer {
     pass.setPipeline(this.pipes.resolve);
     pass.setBindGroup(0, this.groups.cache);
     pass.dispatchWorkgroups(Math.ceil(this.world.d.cacheSize / 256));
+    pass.end();
+    // TAA, bloom, exposure and the final composite are timed together as "post"
+    const post = timer?.writes('post');
+    const pass2 = enc.beginComputePass({ label: 'post', timestampWrites: post && { querySet: post.querySet, beginningOfPassWriteIndex: post.beginningOfPassWriteIndex } });
+    this.encodePost(pass2, parity, w, h);
+    pass2.end();
+
+    const rp = enc.beginRenderPass({
+      label: 'composite',
+      colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
+      timestampWrites: post && { querySet: post.querySet, endOfPassWriteIndex: post.endOfPassWriteIndex },
+    });
+    rp.setPipeline(this.composite);
+    rp.setBindGroup(0, this.compositeGroups[parity]);
+    rp.draw(3);
+    rp.end();
+    this.frameIndex++;
+  }
+
+  private encodePost(pass: GPUComputePassEncoder, parity: number, w: number, h: number) {
     pass.setPipeline(this.pipes.taa);
     pass.setBindGroup(0, this.histGroups[parity]);
     pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
@@ -360,16 +381,5 @@ export class Renderer {
     pass.setPipeline(this.pipes.exposure);
     pass.setBindGroup(0, this.groups.exposure);
     pass.dispatchWorkgroups(1);
-    pass.end();
-
-    const rp = enc.beginRenderPass({
-      label: 'composite',
-      colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
-    });
-    rp.setPipeline(this.composite);
-    rp.setBindGroup(0, this.compositeGroups[parity]);
-    rp.draw(3);
-    rp.end();
-    this.frameIndex++;
   }
 }

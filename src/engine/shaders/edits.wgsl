@@ -47,9 +47,13 @@ fn igniteW(w: u32, s: ptr<function, u32>) -> u32 {
   return w;
 }
 
-fn cubeCell(li: u32, iter: u32, r: i32, c: vec3f) -> vec3i {
+// Big edits are split across several workgroups ("slices", the y dimension of the dispatch).
+var<private> gSlice: u32;
+var<private> gSlices: u32;
+
+fn cubeCell(idx: u32, r: i32, c: vec3f) -> vec3i {
   let ext = 2 * r + 1;
-  let i = i32(li + iter * 256u);
+  let i = i32(idx);
   let l = vec3i(i % ext, (i / ext) % ext, i / (ext * ext));
   return vec3i(floor(c)) - vec3i(r) + l;
 }
@@ -62,9 +66,8 @@ fn explode(li: u32) {
   let r = i32(ceil(R * 1.35)) + 1;
   let ext = 2 * r + 1;
   let n = u32(ext * ext * ext);
-  for (var it = 0u; it * 256u < n; it++) {
-    if (li + it * 256u >= n) { break; }
-    let q = cubeCell(li, it, r, c);
+  for (var i = li + gSlice * 256u; i < n; i += 256u * gSlices) {
+    let q = cubeCell(i, r, c);
     if (!inWorld(q)) { continue; }
     var s = pcg(vidx(q) ^ E.a.w);
     let off = vec3f(q) + 0.5 - c;
@@ -136,12 +139,12 @@ fn fillCapsule(li: u32) {
   let ext = mx - mn + vec3i(1);
   let n = u32(ext.x * ext.y * ext.z);
   let ab = b - a;
-  for (var i = li; i < n; i += 256u) {
+  for (var i = li + gSlice * 256u; i < n; i += 256u * gSlices) {
     let q = mn + vec3i(i32(i) % ext.x, (i32(i) / ext.x) % ext.y, i32(i) / (ext.x * ext.y));
     if (!inWorld(q)) { continue; }
     let p = vec3f(q) + 0.5;
     let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-5), 0.0, 1.0);
-    let d = length(p - (a + ab * t)) + (u2f(hash3i(q)) - 0.5) * 0.6;
+    let d = length(p - (a + ab * t)) + (u2f(hash3i(q)) - 0.5) * 0.6 * VS;
     if (d > R) { continue; }
     let w = atomicLoad(&voxA[vidx(q)]);
     if (!particleFree(w)) { continue; }
@@ -158,9 +161,8 @@ fn freeze(li: u32) {
   let r = i32(ceil(R)) + 1;
   let ext = 2 * r + 1;
   let n = u32(ext * ext * ext);
-  for (var it = 0u; it * 256u < n; it++) {
-    if (li + it * 256u >= n) { break; }
-    let q = cubeCell(li, it, r, c);
+  for (var i = li + gSlice * 256u; i < n; i += 256u * gSlices) {
+    let q = cubeCell(i, r, c);
     if (!inWorld(q)) { continue; }
     let off = vec3f(q) + 0.5 - c;
     let d = length(off) / R;
@@ -198,9 +200,8 @@ fn rip(li: u32, spray: bool) {
   let r = i32(ceil(R)) + 1;
   let ext = 2 * r + 1;
   let n = u32(ext * ext * ext);
-  for (var it = 0u; it * 256u < n; it++) {
-    if (li + it * 256u >= n) { break; }
-    let q = cubeCell(li, it, r, c);
+  for (var i = li + gSlice * 256u; i < n; i += 256u * gSlices) {
+    let q = cubeCell(i, r, c);
     if (!inWorld(q)) { continue; }
     let off = vec3f(q) + 0.5 - c;
     let d = length(off) / R;
@@ -218,10 +219,10 @@ fn rip(li: u32, spray: bool) {
         setCell(q, select(0u, mkvox(MAT_SMOKE, 60u, 0u), rnd(&s) < 0.15));
       } else {
         let dir = normalize(E.d.xyz * 1.2 + (vec3f(rnd(&s), rnd(&s), rnd(&s)) - 0.5) * 1.6);
-        spawnParticle(q, w, dir * (10.0 + rnd(&s) * 22.0), PMODE_BALLISTIC);
+        spawnParticle(q, w, dir * (10.0 + rnd(&s) * 22.0) * VS, PMODE_BALLISTIC);
       }
     } else {
-      let v = vec3f((rnd(&s) - 0.5) * 6.0, 8.0 + rnd(&s) * 8.0, (rnd(&s) - 0.5) * 6.0);
+      let v = vec3f((rnd(&s) - 0.5) * 6.0, 8.0 + rnd(&s) * 8.0, (rnd(&s) - 0.5) * 6.0) * VS;
       spawnParticle(q, w, v, PMODE_ATTRACT);
     }
   }
@@ -229,15 +230,14 @@ fn rip(li: u32, spray: bool) {
 
 fn lightning(li: u32) {
   let c = E.p.xyz;
-  let r = 7;
+  let r = i32(ceil(7.0 * VS));
   let ext = 2 * r + 1;
   let n = u32(ext * ext * ext);
-  for (var it = 0u; it * 256u < n; it++) {
-    if (li + it * 256u >= n) { break; }
-    let q = cubeCell(li, it, r, c);
+  for (var i = li + gSlice * 256u; i < n; i += 256u * gSlices) {
+    let q = cubeCell(i, r, c);
     if (!inWorld(q)) { continue; }
     let off = vec3f(q) + 0.5 - c;
-    let d = length(off);
+    let d = length(off) / VS; // in units
     if (d > 7.0) { continue; }
     var s = pcg(vidx(q) ^ E.a.w);
     let w = atomicLoad(&voxA[vidx(q)]);
@@ -246,7 +246,7 @@ fn lightning(li: u32) {
     if (m == MAT_BEDROCK) { continue; }
     if (d < 2.6 && m != MAT_AIR) {
       if (rnd(&s) < 0.35 && matKind(m) != K_LIQUID) {
-        spawnParticle(q, w, normalize(off + vec3f(0.0, 2.0, 0.0)) * (14.0 + rnd(&s) * 16.0), PMODE_BALLISTIC);
+        spawnParticle(q, w, normalize(off + vec3f(0.0, 2.0 * VS, 0.0)) * (14.0 + rnd(&s) * 16.0) * VS, PMODE_BALLISTIC);
       } else { setCell(q, select(0u, fireWord(&s), rnd(&s) < 0.3)); }
       continue;
     }
@@ -264,9 +264,8 @@ fn grow(li: u32) {
   let r = i32(ceil(R)) + 1;
   let ext = 2 * r + 1;
   let n = u32(ext * ext * ext);
-  for (var it = 0u; it * 256u < n; it++) {
-    if (li + it * 256u >= n) { break; }
-    let q = cubeCell(li, it, r, c);
+  for (var i = li + gSlice * 256u; i < n; i += 256u * gSlices) {
+    let q = cubeCell(i, r, c);
     if (!inWorld(q)) { continue; }
     let off = vec3f(q) + 0.5 - c;
     let d = length(off * vec3f(1.0, 1.5, 1.0)) / R;
@@ -296,7 +295,9 @@ fn grow(li: u32) {
 }
 
 @compute @workgroup_size(256)
-fn applyEdits(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
+fn applyEdits(@builtin(workgroup_id) wg: vec3u, @builtin(num_workgroups) nwg: vec3u, @builtin(local_invocation_index) li: u32) {
+  gSlice = wg.y;
+  gSlices = nwg.y;
   if (li == 0u) {
     eType = 0u;
     let nc = EL.count.x;
@@ -340,13 +341,13 @@ fn applyEdits(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index)
     }
     let ok = workgroupUniformLoad(&wgValid);
     if (ok == 0u) { return; }
-    fillPrims(li);
+    fillPrims(li + gSlice * 256u, 256u * gSlices);
     workgroupBarrier();
     let bmn = bbMin >> vec3u(3u);
     let bmx = bbMax >> vec3u(3u);
     let be = bmx - bmn + vec3i(1);
     let nb = u32(be.x * be.y * be.z);
-    for (var i = li; i < nb; i += 256u) {
+    for (var i = li + gSlice * 256u; i < nb; i += 256u * gSlices) {
       markBrick(bmn + vec3i(i32(i) % be.x, (i32(i) / be.x) % be.y, i32(i) / (be.x * be.y)));
     }
   }

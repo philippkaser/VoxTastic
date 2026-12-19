@@ -2,6 +2,7 @@
 import { GPUContext } from './gpu';
 import { buildMaterialBuffer } from './materials';
 import type { ShaderSet } from './shaders/lib';
+import { VS } from './scale';
 
 export interface WorldDims {
   wx: number;
@@ -11,6 +12,7 @@ export interface WorldDims {
   seaLevel: number;
   cacheSize: number;
   particleCount: number;
+  vs: number;
 }
 
 export const SIM_SLOT = 256;
@@ -87,6 +89,7 @@ export class World {
   gpu: GPUContext;
   d: WorldDims;
   numBricks: number;
+  numChunks: number;
   voxels!: GPUBuffer;
   bricks!: GPUBuffer;
   brickActive!: GPUBuffer;
@@ -120,6 +123,12 @@ export class World {
     this.gpu = gpu;
     this.d = d;
     this.numBricks = (d.wx / 8) * (d.wy / 8) * (d.wz / 8);
+    this.numChunks = (d.wx / 32) * (d.wy / 32) * (d.wz / 32);
+  }
+
+  /** Edits are split across this many workgroups each (big craters at fine voxel sizes). */
+  get editSlices() {
+    return Math.max(2, Math.ceil(2 * this.d.vs * this.d.vs));
   }
 
   get voxelBytes() {
@@ -133,9 +142,10 @@ export class World {
     const CS = GPUBufferUsage.COPY_SRC;
     const U = GPUBufferUsage.UNIFORM;
     this.voxels = g.buffer(this.voxelBytes, S | CD | CS, 'voxels');
-    this.bricks = g.buffer(this.numBricks * 4, S | CD, 'bricks');
+    // brick info | 512-bit occupancy mask per brick | per-chunk counters (see shaders/lib.ts)
+    this.bricks = g.buffer((this.numBricks * 17 + this.numChunks) * 4, S | CD, 'bricks');
     this.brickActive = g.buffer(this.numBricks * 4, S | CD, 'brickActive');
-    this.activeList = g.buffer((this.numBricks + 4) * 4, S | CD, 'activeList');
+    this.activeList = g.buffer((this.numBricks + 4) * 4, S | CD | CS, 'activeList');
     this.args = g.buffer(16, S | GPUBufferUsage.INDIRECT | CD, 'args');
     this.colInfo = g.buffer(this.d.wx * this.d.wz * 4, S | CS, 'colInfo');
     this.particles = g.buffer(this.d.particleCount * 32, S | CD, 'particles');
@@ -204,9 +214,12 @@ export class World {
     this.genGroup = g.bind(L.gen, [this.genParams, this.mats, this.voxels, this.colInfo, this.heights!], 'gen');
   }
 
-  /** Chooses landmark placement for the seed. */
+  /** Chooses landmark placement for the seed (in 25 cm units, like the terrain shader). */
   genParamsData(): ArrayBuffer {
-    const { wx, wy, wz, seed } = this.d;
+    const { seed } = this.d;
+    const wx = this.d.wx / VS;
+    const wy = this.d.wy / VS;
+    const wz = this.d.wz / VS;
     const r = rng(seed * 2654435761 + 12345);
     const buf = new ArrayBuffer(160);
     const f = new Float32Array(buf);
@@ -230,8 +243,8 @@ export class World {
     }
     const g0 = at(a0 + 3.2, 0.1 + r() * 0.05);
     const g1 = at(a0 + 5.3, 0.16);
-    f.set([g0[0], g0[1], wx >= 512 ? 1 : 0, 0], 28);
-    f.set([g1[0], g1[1], wx >= 768 ? 1 : 0, 0], 32);
+    f.set([g0[0], g0[1], wx >= 384 ? 1 : 0, 0], 28);
+    f.set([g1[0], g1[1], wx >= 512 ? 1 : 0, 0], 32);
     f.set([1.0, 1.0, 0, 0], 36);
     return buf;
   }
@@ -264,7 +277,8 @@ export class World {
       const p = enc.beginComputePass();
       p.setPipeline(this.genPipes.genTrees);
       p.setBindGroup(0, this.genGroup);
-      p.dispatchWorkgroups(Math.ceil(this.d.wx / 9), Math.ceil(this.d.wz / 9));
+      const cell = Math.round(9 * VS); // TREE_CELL in worldgen.wgsl
+      p.dispatchWorkgroups(Math.ceil(this.d.wx / cell), Math.ceil(this.d.wz / cell));
       p.end();
       dev.queue.submit([enc.finish()]);
       await dev.queue.onSubmittedWorkDone();
@@ -298,14 +312,14 @@ export class World {
     if (!this.colHeights) return this.d.seaLevel + 2;
     const xi = Math.max(0, Math.min(this.d.wx - 1, Math.floor(x)));
     const zi = Math.max(0, Math.min(this.d.wz - 1, Math.floor(z)));
-    return this.colHeights[xi + zi * this.d.wx] & 0xff;
+    return this.colHeights[xi + zi * this.d.wx] & 0x3ff;
   }
 
   findSpawn(): [number, number, number] {
     const { wx, wz, seaLevel } = this.d;
     const cx = wx / 2;
     const cz = wz / 2;
-    if (!this.colHeights) return [cx, 100, cz];
+    if (!this.colHeights) return [cx, 100 * VS, cz];
     let best: [number, number, number] | null = null;
     for (let r = 0; r < Math.min(wx, wz) / 2; r += 2) {
       for (let k = 0; k < 24; k++) {
@@ -313,18 +327,18 @@ export class World {
         const x = Math.floor(cx + Math.cos(a) * r);
         const z = Math.floor(cz + Math.sin(a) * r);
         const ci = this.colHeights[x + z * wx];
-        const h = ci & 0xff;
-        const biome = (ci >> 8) & 0xf;
-        const water = (ci >> 12) & 1;
-        const cliff = (ci >> 13) & 1;
-        if (!water && !cliff && h > seaLevel + 3 && h < seaLevel + 30 && biome !== 7 && biome !== 6) {
+        const h = ci & 0x3ff;
+        const biome = (ci >> 10) & 0xf;
+        const water = (ci >> 14) & 1;
+        const cliff = (ci >> 15) & 1;
+        if (!water && !cliff && h > seaLevel + 3 * VS && h < seaLevel + 30 * VS && biome !== 7 && biome !== 6) {
           best = [x + 0.5, h + 1, z + 0.5];
           break;
         }
       }
       if (best) break;
     }
-    return best ?? [cx, 110, cz];
+    return best ?? [cx, 110 * VS, cz];
   }
 
   writeSimParams(inp: SimFrameInput) {
@@ -351,8 +365,9 @@ export class World {
       i32[o + 21] = inp.region[1];
       i32[o + 22] = inp.region[2];
       i32[o + 23] = 0;
-      f[o + 24] = 62; // gravity (voxels/s^2)
-      f[o + 25] = inp.fireSpread;
+      f[o + 24] = 62 * VS; // gravity (voxels/s^2)
+      // smaller voxels need proportionally more spread chances per step to burn at the same speed
+      f[o + 25] = inp.fireSpread * Math.min(VS, 2.2);
       f[o + 26] = inp.time;
       f[o + 27] = 1.0;
     }
@@ -418,23 +433,23 @@ export class World {
       su[9] = 2;
       su[10] = (Math.random() * 4294967295) >>> 0;
       su[11] = 0;
-      sf.set([s.spread, s.speed * inp.dt + 0.8, s.radius ?? 1.1, 0], 12);
+      sf.set([s.spread, s.speed * inp.dt + 0.8 * VS, s.radius ?? 1.1 * VS, 0], 12);
       q.writeBuffer(this.streamParams, 0, this.streamData);
     }
   }
 
   /** Records every simulation pass for one frame. */
-  encodeSim(enc: GPUCommandEncoder, inp: SimFrameInput) {
+  encodeSim(enc: GPUCommandEncoder, inp: SimFrameInput, timestampWrites?: GPUComputePassTimestampWrites) {
     this.writeFrameInputs(inp);
     const P = this.pipes;
-    const pass = enc.beginComputePass({ label: 'sim' });
+    const pass = enc.beginComputePass({ label: 'sim', timestampWrites });
     pass.setPipeline(P.projectiles);
     pass.setBindGroup(0, this.groups.proj, [0]);
     pass.dispatchWorkgroups(1);
 
     pass.setPipeline(P.applyEdits);
     pass.setBindGroup(0, this.groups.edits, [0]);
-    pass.dispatchWorkgroups(Math.min(16, inp.edits.length) + 16);
+    pass.dispatchWorkgroups(Math.min(16, inp.edits.length) + 16, this.editSlices);
 
     if (inp.stream) {
       pass.setPipeline(P.stream);

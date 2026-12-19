@@ -1,6 +1,7 @@
 import type { HudState } from '../engine/Engine';
 import { SPELLS } from '../engine/Spells';
-import { SPELL_ICONS } from './icons';
+import { SpellIcon } from './icons';
+import { PixelSunMoon, SegBar } from './voxel';
 
 interface Props {
   hud: HudState | null;
@@ -22,8 +23,11 @@ export function Hud({ hud, toasts, showStats, onSelect }: Props) {
   return (
     <div className="hud">
       <div className={`crosshair ${hud.channeling ? 'active' : ''}`} style={{ color: sel.color }}>
-        <div className="ring" />
-        <div className="dot" />
+        <i className="n" />
+        <i className="s" />
+        <i className="e" />
+        <i className="w" />
+        <i className="c" />
       </div>
       {hud.target && (
         <div className="target-label">
@@ -34,7 +38,7 @@ export function Hud({ hud, toasts, showStats, onSelect }: Props) {
 
       <div className="topright">
         <div className="clock">
-          <span className={`sunmoon ${night ? 'moon' : 'sun'}`} />
+          <PixelSunMoon night={night} />
           {clock(hud.timeOfDay)}
         </div>
         <div className="badges">
@@ -54,14 +58,8 @@ export function Hud({ hud, toasts, showStats, onSelect }: Props) {
           </small>
         </div>
         <div className="bars">
-          <div className="bar health">
-            <div className="fill" style={{ width: `${Math.max(0, hud.health)}%` }} />
-            <span>{Math.ceil(hud.health)}</span>
-          </div>
-          <div className="bar mana">
-            <div className="fill" style={{ width: `${(hud.mana / hud.maxMana) * 100}%` }} />
-            <span>{hud.creative ? '∞' : Math.floor(hud.mana)}</span>
-          </div>
+          <SegBar kind="health" value={hud.health} max={100} label={String(Math.ceil(Math.max(0, hud.health)))} />
+          <SegBar kind="mana" value={hud.mana} max={hud.maxMana} label={hud.creative ? '∞' : String(Math.floor(hud.mana))} />
         </div>
         <div className="hotbar">
           {SPELLS.map((s, i) => (
@@ -72,7 +70,9 @@ export function Hud({ hud, toasts, showStats, onSelect }: Props) {
               onClick={() => onSelect(i)}
               title={s.name}
             >
-              <div className="icon">{SPELL_ICONS[s.id](s.color)}</div>
+              <div className="icon">
+                <SpellIcon id={s.id} color={s.color} />
+              </div>
               <span className="key">{s.key}</span>
               {hud.cooldowns[i] > 0 && <div className="cd" style={{ height: `${hud.cooldowns[i] * 100}%` }} />}
               {!hud.creative && hud.mana < s.cost && !s.channel && <div className="nomana" />}
@@ -97,6 +97,11 @@ export function Hud({ hud, toasts, showStats, onSelect }: Props) {
           <div>
             render {hud.resolution[0]}×{hud.resolution[1]} ({(hud.renderScale * 100).toFixed(0)}%)
           </div>
+          {hud.gpuMs && (
+            <div>
+              gpu sim {hud.gpuMs.sim.toFixed(1)} · trace {hud.gpuMs.trace.toFixed(1)} · post {hud.gpuMs.post.toFixed(1)} ms
+            </div>
+          )}
           <div>active bricks {hud.activeBricks.toLocaleString()}</div>
           <div>debris particles {hud.particles.toLocaleString()}</div>
           <div>

@@ -20,7 +20,7 @@ struct Particle {
 @group(0) @binding(0) var<uniform> P: SimParams;
 @group(0) @binding(1) var<uniform> mats: array<Mat, 64>;
 @group(0) @binding(2) var<storage, read_write> voxA: array<atomic<u32>>;
-@group(0) @binding(3) var<storage, read_write> bricks: array<u32>;
+@group(0) @binding(3) var<storage, read_write> bricks: array<atomic<u32>>; // info | masks | chunks
 @group(0) @binding(4) var<storage, read_write> brickActive: array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read_write> activeList: array<u32>;
 @group(0) @binding(6) var<storage, read_write> particles: array<Particle>;
@@ -45,7 +45,8 @@ const PMODE_ATTRACT: u32 = 1u;
 const PMODE_STREAM: u32 = 2u;
 
 fn loadVox(i: u32) -> u32 { return atomicLoad(&voxA[i]); }
-fn loadBrick(i: u32) -> u32 { return bricks[i]; }
+fn loadBrick(i: u32) -> u32 { return atomicLoad(&bricks[i]); }
+fn loadAux(i: u32) -> u32 { return atomicLoad(&bricks[i]); }
 fn voxAtA(c: vec3i) -> u32 {
   if (!inWorld(c)) { return mkvox(MAT_BEDROCK, 0u, 0u); }
   return atomicLoad(&voxA[vidx(c)]);

@@ -5,6 +5,7 @@ import { defaultSettings, type Settings } from './engine/config';
 import { MainMenu, type MenuChoice } from './ui/MainMenu';
 import { Hud } from './ui/Hud';
 import { PauseMenu } from './ui/PauseMenu';
+import { SegBar, VoxelLogo } from './ui/voxel';
 
 type Phase = 'menu' | 'loading' | 'game' | 'error';
 
@@ -34,7 +35,7 @@ export default function App() {
   const [toasts, setToasts] = useState<{ id: number; msg: string }[]>([]);
   const [settings, setSettings] = useState<Settings>(() => loadJSON(SETTINGS_KEY, defaultSettings('high')));
   const [choice, setChoice] = useState<MenuChoice>(() =>
-    loadJSON<MenuChoice>(CHOICE_KEY, { size: 'medium', seed: (Math.random() * 1e9) | 0, quality: 'high' }),
+    loadJSON<MenuChoice>(CHOICE_KEY, { size: 'small', detail: 2, seed: (Math.random() * 1e9) | 0, quality: 'high' }),
   );
   const [showStats, setShowStats] = useState(settings.showStats);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -68,7 +69,7 @@ export default function App() {
       setProgress({ p: 0, msg: 'Preparing' });
       await new Promise((r) => requestAnimationFrame(r));
       const canvas = canvasRef.current!;
-      const engine = new Engine(canvas, { size: c.size, seed: c.seed }, s, {
+      const engine = new Engine(canvas, { size: c.size, detail: c.detail ?? 2, seed: c.seed }, s, {
         onHud: (h) => setHud(h),
         onToast: toast,
         onLockChange: (l) => {
@@ -103,6 +104,7 @@ export default function App() {
       autoStarted = true;
       start({
         size: (params.get('size') as MenuChoice['size']) ?? 'small',
+        detail: (Number(params.get('detail') ?? 2) || 2) as MenuChoice['detail'],
         quality: (params.get('quality') as MenuChoice['quality']) ?? 'low',
         seed: Number(params.get('seed') ?? 1337),
       });
@@ -149,20 +151,16 @@ export default function App() {
       {phase === 'menu' && <MainMenu onStart={start} supported={supported} initial={choice} />}
       {phase === 'loading' && (
         <div className="loading">
-          <h1 className="title small">
-            Vox<span>Tastic</span>
-          </h1>
-          <div className="progress">
-            <div style={{ width: `${progress.p * 100}%` }} />
-          </div>
+          <VoxelLogo size={8} />
+          <SegBar kind="progress" value={progress.p} max={1} segments={24} label={`${Math.round(progress.p * 100)}%`} />
           <p>{progress.msg}…</p>
         </div>
       )}
       {phase === 'error' && (
         <div className="loading">
           <h2>The spell fizzled</h2>
-          <pre className="err">{error}</pre>
-          <button className="primary" onClick={() => setPhase('menu')}>
+          <pre className="err vx-panel">{error}</pre>
+          <button className="vx-btn primary" onClick={() => setPhase('menu')}>
             Back
           </button>
         </div>
@@ -172,7 +170,7 @@ export default function App() {
           <Hud hud={hud} toasts={toasts} showStats={showStats} onSelect={(i) => engineRef.current?.selectSpell(i)} />
           {!locked && !params.has('nolock') && !entered && (
             <div className="enter" onClick={resume}>
-              <div className="enter-card">
+              <div className="enter-card vx-panel">
                 <h2>The world awaits</h2>
                 <p>Click to enter · Esc opens the grimoire</p>
                 <div className="enter-keys">

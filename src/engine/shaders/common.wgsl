@@ -43,6 +43,12 @@ const WSIZE: vec3i = vec3i(WX, WY, WZ);
 const WSIZEF: vec3f = vec3f(f32(WX), f32(WY), f32(WZ));
 const BDIM: vec3i = vec3i(BX, BY, BZ);
 const NUM_BRICKS: u32 = u32(BX * BY * BZ);
+const CDIM: vec3i = vec3i(CX, CY, CZ);
+const NUM_CHUNKS: u32 = u32(CX * CY * CZ);
+// brick info word: non-air voxel count | uniform flag | uniform material
+const BI_COUNT: u32 = 0x3FFu;
+const BI_UNIFORM: u32 = 0x400u;
+// chunk word: non-empty bricks (low 16) | uniform-water bricks (high 16)
 const PARTICLE_BIT: u32 = 0x80000000u;
 const PI: f32 = 3.14159265359;
 
@@ -58,6 +64,7 @@ fn withSupport(w: u32, s: u32) -> u32 { return (w & 0x80FFFFFFu) | ((s & 0x7Fu) 
 
 fn inWorld(p: vec3i) -> bool { return all(p >= vec3i(0)) && all(p < WSIZE); }
 fn brickIndex(b: vec3i) -> u32 { return u32(b.x + BX * (b.y + BY * b.z)); }
+fn chunkIndex(c: vec3i) -> u32 { return u32(c.x + CX * (c.y + CY * c.z)); }
 fn brickCoord(i: u32) -> vec3i {
   let x = i32(i) % BX;
   let y = (i32(i) / BX) % BY;
