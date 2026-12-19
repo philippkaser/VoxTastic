@@ -1,4 +1,14 @@
 /* VoxTastic UI: everything is built from hard-edged blocks, like the world it frames. */
+
+/* Pixelify's "5" reads as an "S": borrow Silkscreen's unambiguous digits wherever Pixelify is used */
+@font-face {
+  font-family: 'Vox Digits';
+  src: url('../node_modules/@fontsource/silkscreen/files/silkscreen-latin-400-normal.woff2') format('woff2');
+  unicode-range: U+0030-0039;
+  size-adjust: 84%;
+  font-display: swap;
+}
+
 :root {
   --gold: #f3c76b;
   --gold-hi: #ffe39a;
@@ -13,7 +23,7 @@
   --muted: #a69cc0;
   --dim: #6f6690;
   --px: 3px;
-  --pixel: 'Pixelify Sans', 'Silkscreen', ui-monospace, monospace;
+  --pixel: 'Vox Digits', 'Pixelify Sans', 'Silkscreen', ui-monospace, monospace;
   --tiny: 'Silkscreen', 'Pixelify Sans', ui-monospace, monospace;
   /* a notched outline: four offset copies leave the corners open, which reads as a pixel-rounded block */
   --notch: 0 calc(-1 * var(--px)) 0 0 var(--ink), 0 var(--px) 0 0 var(--ink), calc(-1 * var(--px)) 0 0 0 var(--ink),
@@ -35,6 +45,8 @@ body,
   color: var(--text);
   font-family: var(--pixel);
   font-size: 15px;
+  /* Pixelify's "fi" ligature reads as "A" */
+  font-variant-ligatures: none;
   user-select: none;
 }
 

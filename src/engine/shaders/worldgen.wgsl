@@ -81,13 +81,15 @@ fn terrain(p: vec2f) -> Terrain {
       let n = fbm2(p * 0.05, 3) * 3.0 + ridge2(p * 0.03, 3) * 4.0 * tt;
       let cone = mix(G.volcano.w, SEAU + 4.0, pow(tt, 0.75)) + n;
       t.h = max(t.h, mix(t.h, cone, smoothstep(1.0, 0.75, tt)));
+      // Crater: a bowl sunk into the cone top. Its rim follows the cone's own height at the crater edge
+      // (plus a small lip) and the lava lake has one flat level well below the lowest rim point, so the
+      // lake stays put instead of pouring down the flank as soon as the world starts.
       let cr = rv * 0.22;
       if (d < cr * 1.15) {
-        let rim = G.volcano.w + n * 0.3;
-        let depth = 16.0;
-        let floorH = rim - depth * smoothstep(cr * 1.15, cr * 0.45, d);
-        t.h = min(t.h, floorH);
-        if (d < cr) { t.lava = rim - 5.0; }
+        let coneEdge = mix(G.volcano.w, SEAU + 4.0, pow(cr * 1.15 / rv, 0.75));
+        let rim = coneEdge + n * 0.3 + 2.0;
+        t.h = rim - 14.0 * smoothstep(cr * 1.15, cr * 0.5, d);
+        if (d < cr) { t.lava = coneEdge - 6.0; }
       }
     }
   }
@@ -116,7 +118,8 @@ fn tintNoise(p: vec3i, base: f32, amp: f32) -> u32 {
   return u32(clamp(base + n + r, 0.0, 255.0));
 }
 
-fn isCave(p: vec3i, hv: f32) -> bool {
+fn isCave(p: vec3i, hv: f32, roof: f32) -> bool {
+  if (f32(p.y) > roof) { return false; }
   let y = f32(p.y) / VS;
   let h = hv / VS;
   if (y < 3.0 || y > h - 5.0) { return false; }
@@ -199,6 +202,14 @@ fn genColumns(@builtin(global_invocation_id) gid: vec3u) {
     default: {}
   }
   if (T.water >= 0.0 && hi < i32(T.water) + iv) { topM = select(MAT_SAND, MAT_GRAVEL, hi < i32(T.water) - 4 * iv); subM = MAT_SAND; }
+  // Sand, gravel and ash are only stable up to ~45 degrees. Steeper beds (drop-offs under the sea, lake
+  // banks, volcano flanks) would avalanche for minutes after generation and keep the simulation busy,
+  // so they become rock, including the layer underneath, which would otherwise be exposed sideways.
+  let granTop = topM == MAT_SAND || topM == MAT_GRAVEL || topM == MAT_ASH;
+  if (granTop && slope > 0.85) {
+    topM = select(MAT_STONE, MAT_BASALT, biome == B_VOLCANIC);
+    if (subM == MAT_SAND || subM == MAT_GRAVEL) { subM = topM; }
+  }
   if (cliff && biome != B_BEACH && biome != B_OCEAN) {
     topM = select(MAT_STONE, MAT_MOSS, fbm2(p * 0.07, 2) > 0.25 && biome != B_VOLCANIC && biome != B_SNOW);
     subM = select(MAT_STONE, MAT_BASALT, biome == B_VOLCANIC);
@@ -227,7 +238,18 @@ fn genColumns(@builtin(global_invocation_id) gid: vec3u) {
   var isWater = 0u;
   var crystalLeft = 0;
   var prevSolid = true;
-  var caveNext = isCave(vec3i(x, 1, z), T.h);
+  // Caves stay sealed: their roof is below the lowest surface around the column, minus the deepest
+  // soil (sand on beaches, sea and lake beds), minus two units of static stone. Otherwise sand drops
+  // into the cave and the sea or a lake drains after it, keeping the world busy forever.
+  var hmin = T.h;
+  for (var dz = -1; dz <= 1; dz++) {
+    for (var dx = -1; dx <= 1; dx++) {
+      hmin = min(hmin, hAt(x + dx, z + dz));
+      hmin = min(hmin, hAt(x + dx * so, z + dz * so));
+    }
+  }
+  let caveRoof = hmin - 7.0 * VS;
+  var caveNext = isCave(vec3i(x, 1, z), T.h, caveRoof);
   let r0 = hash2i(x * 7 + 1, z * 13 + 5);
   let plantRoll = u2f(r0);
   let plantH = max(1, i32((0.8 + u2f(pcg(r0)) * 2.4) * VS));
@@ -238,7 +260,7 @@ fn genColumns(@builtin(global_invocation_id) gid: vec3u) {
     var d = 0u;
     var tint = u32(u2f(hash3i(c)) * 255.0);
     let cave = caveNext;
-    caveNext = isCave(vec3i(x, y + 1, z), T.h);
+    caveNext = isCave(vec3i(x, y + 1, z), T.h, caveRoof);
     if (y == 0) {
       m = MAT_BEDROCK;
     } else if (y <= hi) {

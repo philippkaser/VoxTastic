@@ -20,6 +20,7 @@ Burn down a forest and watch the fire climb the trunks and leave charcoal and as
 
 ### Simulation (all on the GPU)
 - **Cellular automaton:** a Margolus 2×2×2 block automaton runs over *active bricks only*, so a quiet world costs almost nothing.
+- **Worlds start at rest:** caves are sealed under a stone roof below the soil, steep sand and ash beds are generated as rock, and the volcano's lava lake sits below its crater rim. Seas and lakes don't drain and slopes don't avalanche, so after the first few seconds of settling the simulation only works where something actually happens.
 - **Granular materials:** sand, gravel, dirt, ash and snow fall and slide into piles.
 - **Liquids:** water and lava flow, spread and settle, with energy damping so lakes go still.
 - **Gases:** smoke and steam rise, drift and dissipate, and steam condenses back into water.

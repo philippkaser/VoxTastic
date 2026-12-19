@@ -303,7 +303,9 @@ fn step(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u
           break;
         }
         if (energy > 0u && rnd(&s) < mp) {
-          let ne = select(energy - 3u, 0u, energy < 3u);
+          // viscous lava loses its momentum four times faster than water
+          let dec = select(3u, 12u, m == MAT_LAVA);
+          let ne = select(energy - dec, 0u, energy < dec);
           let tw = crushPlant(w[j]);
           w[j] = withData(wi, ne);
           w[i] = tw;
