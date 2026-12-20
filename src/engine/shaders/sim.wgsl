@@ -201,7 +201,7 @@ fn step(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u
           }
         }
         // a few seconds of glowing in place, then most of the leaf goes up in flame; some ash drifts down
-        if (rnd(&s) < 0.2) {
+        if (rnd(&s) < 0.14) {
           if (d <= 1u) {
             let r = rnd(&s);
             if (r < 0.1) { w[i] = (wi & 0x7F000000u) | mkvox(MAT_CHARCOAL, 200u, vtint(wi)); }
