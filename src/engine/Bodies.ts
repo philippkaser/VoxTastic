@@ -92,6 +92,8 @@ interface Body {
   restContacts: number;
   impactCooldown: number;
   radius: number;
+  /** Tall cut-off pieces (trees, pillars) keep toppling about this horizontal axis until well past upright. */
+  lean: V3 | null;
 }
 
 interface Cooldown {
@@ -459,6 +461,7 @@ export class Bodies {
     const I = [0, 0, 0, 0, 0, 0, 0, 0, 0];
     const surface: number[] = [];
     const heavyBottom: number[] = [];
+    const base: number[] = [];
     for (let k = 0; k < cells.length; k++) {
       const li = lidx[k];
       const x = li % dims[0];
@@ -468,6 +471,7 @@ export class Bodies {
       const ry = y + 0.5 - com[1];
       const rz = z + 0.5 - com[2];
       const rho = dens[k];
+      if (y < 2 * VS) base.push(x + 0.5, z + 0.5);
       I[0] += rho * (ry * ry + rz * rz + 1 / 6);
       I[4] += rho * (rx * rx + rz * rz + 1 / 6);
       I[8] += rho * (rx * rx + ry * ry + 1 / 6);
@@ -485,6 +489,19 @@ export class Bodies {
     I[3] = I[1];
     I[6] = I[2];
     I[7] = I[5];
+    // top-heavy on a narrow foot (a trunk, a pillar)? Then it will not stay standing on its stump.
+    let bx = 0;
+    let bz = 0;
+    for (let k = 0; k < base.length; k += 2) {
+      bx += base[k];
+      bz += base[k + 1];
+    }
+    const nb = Math.max(1, base.length / 2);
+    bx /= nb;
+    bz /= nb;
+    let footR = 0;
+    for (let k = 0; k < base.length; k += 2) footR = Math.max(footR, Math.hypot(base[k] - bx, base[k + 1] - bz));
+    const topHeavy = com[1] > 4 * VS && com[1] > 1.5 * (footR + 0.5);
     // collision samples: an even spread over the surface, plus the underside of the wood (where it will land)
     const picks: number[] = [];
     const strideS = Math.max(1, Math.ceil(surface.length / (MAX_SAMPLES * 0.75)));
@@ -514,8 +531,7 @@ export class Bodies {
     }
     away = vscale(away, 1 / al);
     const axis = vcross([0, 1, 0], away);
-    const tall = dims[1] > Math.max(dims[0], dims[2]);
-    const spin = tall ? 0.35 : 0.15;
+    const spin = topHeavy ? 0.35 : 0.15;
     const w: V3 = vadd(vscale(axis, spin), [(Math.random() - 0.5) * 0.05, (Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.05]);
     const b: Body = {
       slot,
@@ -548,6 +564,7 @@ export class Bodies {
       restContacts: 0,
       impactCooldown: 0.3,
       radius,
+      lean: topHeavy ? axis : null,
     };
     this.gpu.device.queue.writeBuffer(this.pool, off * 4, mask);
     this.bodies.push(b);
@@ -773,7 +790,20 @@ export class Bodies {
           }
         }
       }
-      if (contacts.length > 0) {
+      // a cut tree never sits back down on its stump: the uneven cut and its lean carry it over
+      let leaning = false;
+      if (b.lean) {
+        const up = mulMV(R, [0, 1, 0]);
+        const tilt = Math.acos(Math.min(1, Math.max(-1, up[1])));
+        if (tilt > 0.6 || b.age > 6) b.lean = null;
+        else if (contacts.length > 0) {
+          const hl = Math.hypot(up[0], up[2]);
+          if (tilt > 0.08 && hl > 1e-4) b.lean = vcross([0, 1, 0], [up[0] / hl, 0, up[2] / hl]);
+          b.w = vadd(b.w, vscale(b.lean, 1.6 * h));
+          leaning = true;
+        }
+      }
+      if (contacts.length > 0 && !leaning) {
         // rolling resistance: lumpy wood and leaves don't roll like balls; also bleeds off resting jitter
         b.w = vscale(b.w, Math.exp(-(contacts.length > 3 ? 4.0 : 1.5) * h));
         if (contacts.length > 3) b.v = vscale(b.v, Math.exp(-1.0 * h));
@@ -811,7 +841,7 @@ export class Bodies {
     }
     b.floating = liquidTotal > 0 && contactsTotal === 0;
     const slow = vlen(b.v) < 0.8 * VS && vlen(b.w) < 0.08;
-    if (slow && (contactsTotal > 0 || b.floating)) b.still += dt;
+    if (slow && (contactsTotal > 0 || b.floating) && !b.lean) b.still += dt;
     else b.still = 0;
     const restTime = b.floating ? 1.5 : 0.5;
     if (b.still > restTime || b.age > 25) {
@@ -1008,7 +1038,7 @@ export class Bodies {
 
   /** Bounding boxes of moving bodies, for the HUD / debugging. */
   debug() {
-    return this.bodies.map((b) => ({ state: b.state, x: b.x.map((v) => +v.toFixed(1)), v: +vlen(b.v).toFixed(2), w: +vlen(b.w).toFixed(3), vox: b.volume, age: +b.age.toFixed(2) }));
+    return this.bodies.map((b) => ({ state: b.state, x: b.x.map((v) => +v.toFixed(1)), v: +vlen(b.v).toFixed(2), w: +vlen(b.w).toFixed(3), vox: b.volume, age: +b.age.toFixed(2), tilt: +(Math.acos(Math.max(-1, Math.min(1, 1 - 2 * (b.q[1] * b.q[1] + b.q[3] * b.q[3])))) * 57.3).toFixed(0), lean: !!b.lean }));
   }
 }
 
