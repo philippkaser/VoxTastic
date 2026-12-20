@@ -283,5 +283,11 @@ fn skygen(@builtin(global_invocation_id) gid: vec3u) {
     let hz = atmosphere(normalize(vec3f(d.x, 0.02, d.z)), F.skySun) * SKY_SCALE;
     c = mix(hz * 0.6, hz * 0.25 + vec3f(0.001), clamp(-d.y * 3.0, 0.0, 1.0));
   }
+  // Single scattering leaves a yellow-brown band at the horizon by day; real skies are milky there
+  // (multiple scattering). Neutralise it while the sun is up, but keep warm horizons near sunset
+  // and the glow around the sun.
+  let lum = luminance(c);
+  let hw = (1.0 - smoothstep(0.0, 0.2, abs(d.y))) * smoothstep(0.08, 0.35, F.skySun.y) * (1.0 - pow(max(dot(d, F.skySun), 0.0), 6.0));
+  c = mix(c, vec3f(lum) * vec3f(0.9, 0.98, 1.12), hw * 0.6);
   textureStore(skyOut, vec2i(gid.xy), vec4f(c, 1.0));
 }

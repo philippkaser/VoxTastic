@@ -1,4 +1,4 @@
-// Ray traced renderer: megakernel + radiance cache + TAA + bloom + filmic composite.
+// Ray traced renderer: megakernel + radiance cache + per-pixel GI denoiser + TAA + bloom + filmic composite.
 import { GPUContext, texture2D } from './gpu';
 import type { ShaderSet } from './shaders/lib';
 import type { World } from './World';
@@ -116,7 +116,15 @@ export class Renderer {
   skyTex!: GPUTexture;
   noiseTex!: GPUTexture;
   color!: GPUTexture;
-  depth!: GPUTexture;
+  /** Depth (ray distance), ping-ponged so the GI denoiser can validate last frame's history. */
+  depths: GPUTexture[] = [];
+  /** This frame's per-pixel GI samples. */
+  ind!: GPUTexture;
+  /** Indirect multiplier + face id, ping-ponged like depth. */
+  mods: GPUTexture[] = [];
+  giHist: GPUTexture[] = [];
+  giTmp: GPUTexture[] = [];
+  atrousParams: GPUBuffer[] = [];
   hist: GPUTexture[] = [];
   bloomDown: GPUTexture[] = [];
   bloomUp: GPUTexture[] = [];
@@ -126,6 +134,9 @@ export class Renderer {
   composite!: GPURenderPipeline;
   layouts: Record<string, GPUBindGroupLayout> = {};
   groups: Record<string, GPUBindGroup> = {};
+  renderGroups: GPUBindGroup[] = [];
+  temporalGroups: GPUBindGroup[] = [];
+  atrousGroups: GPUBindGroup[][] = [];
   histGroups: GPUBindGroup[] = [];
   compositeGroups: GPUBindGroup[] = [];
   bloomDownGroups: GPUBindGroup[] = [];
@@ -161,6 +172,12 @@ export class Renderer {
       this.bloomParams.push(b);
     }
     this.expoParams = g.buffer(16, U | CD, 'expoP');
+    // a-trous passes: tap spacing 1, 2, 4; the last one multiplies the result back into the frame
+    [1, 2, 4].forEach((step, i) => {
+      const b = g.buffer(16, U | CD, 'atrousP' + i);
+      dev.queue.writeBuffer(b, 0, new Uint32Array([step, i === 2 ? 1 : 0, 0, 0]));
+      this.atrousParams.push(b);
+    });
     this.skyTex = texture2D(dev, 128, 64, 'rgba16float', 'sky');
     this.noiseTex = texture2D(dev, 256, 256, 'rgba8unorm', 'noise', GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST);
     dev.queue.writeTexture({ texture: this.noiseTex }, makeNoise(256) as Uint8Array<ArrayBuffer>, { bytesPerRow: 256 * 4 }, [256, 256]);
@@ -169,9 +186,11 @@ export class Renderer {
 
     const L = this.layouts;
     L.render = g.layout(
-      ['uniform', 'uniform', 'storageRO', 'storageRO', 'storage', 'storage', 'storageRO', 'stTex16', 'stTex32', 'tex', 'sampler', 'tex', 'storageRO', 'storage'],
+      ['uniform', 'uniform', 'storageRO', 'storageRO', 'storage', 'storage', 'storageRO', 'stTex16', 'stTex32', 'tex', 'sampler', 'tex', 'storageRO', 'storage', 'stTex16', 'stTex16'],
       'render',
     );
+    L.giTemporal = g.layout(['uniform', 'tex', 'tex', 'texU', 'texU', 'tex', 'tex', 'stTex16'], 'giTemporal');
+    L.giAtrous = g.layout(['uniform', 'uniform', 'tex', 'tex', 'texU', 'tex', 'stTex16'], 'giAtrous');
     L.taa = g.layout(['uniform', 'tex', 'texU', 'tex', 'stTex16', 'sampler'], 'taa');
     L.bloomDown = g.layout(['tex', 'stTex16', 'sampler', 'uniform'], 'bloomDown');
     L.bloomUp = g.layout(['tex', 'tex', 'stTex16', 'sampler'], 'bloomUp');
@@ -188,6 +207,8 @@ export class Renderer {
       ['exposure', sh.exposure, 'exposure', L.exposure],
       ['skygen', sh.skygen, 'skygen', L.skygen],
       ['resolve', sh.resolve, 'resolve', L.cache],
+      ['giTemporal', sh.giTemporal, 'giTemporal', L.giTemporal],
+      ['giAtrous', sh.giAtrous, 'giAtrous', L.giAtrous],
       ['clearCache', sh.clearCache, 'clearCache', L.cache],
     ];
     const res = await Promise.all(jobs.map(([n, code, entry, lay]) => g.compute(code, entry, lay, n)));
@@ -226,9 +247,13 @@ export class Renderer {
     this.height = h;
     const dev = this.gpu.device;
     const g = this.gpu;
-    [this.color, this.depth, ...this.hist, ...this.bloomDown, ...this.bloomUp].forEach((t) => t?.destroy());
+    [this.color, this.ind, ...this.depths, ...this.mods, ...this.giHist, ...this.giTmp, ...this.hist, ...this.bloomDown, ...this.bloomUp].forEach((t) => t?.destroy());
     this.color = texture2D(dev, w, h, 'rgba16float', 'color');
-    this.depth = texture2D(dev, w, h, 'r32float', 'depth');
+    this.ind = texture2D(dev, w, h, 'rgba16float', 'giSample');
+    this.depths = [0, 1].map((i) => texture2D(dev, w, h, 'r32float', 'depth' + i));
+    this.mods = [0, 1].map((i) => texture2D(dev, w, h, 'rgba16float', 'giMod' + i));
+    this.giHist = [0, 1].map((i) => texture2D(dev, w, h, 'rgba16float', 'giHist' + i));
+    this.giTmp = [0, 1].map((i) => texture2D(dev, w, h, 'rgba16float', 'giTmp' + i));
     this.hist = [texture2D(dev, w, h, 'rgba16float', 'histA'), texture2D(dev, w, h, 'rgba16float', 'histB')];
     this.bloomDown = [];
     this.bloomUp = [];
@@ -242,17 +267,41 @@ export class Renderer {
     }
     const W = this.world;
     const L = this.layouts;
-    this.groups.render = g.bind(
-      L.render,
-      [
-        this.frameBuf, W.mats, W.voxels, W.bricks, this.cacheKeys, this.cacheAccum, this.cacheData,
-        this.color.createView(), this.depth.createView(), this.skyTex.createView(), this.linRepeat, this.noiseTex.createView(),
-        W.lights, this.probe,
-      ],
-      'render',
+    // everything that differs between even and odd frames is bound twice, indexed by parity
+    const lit = this.giTmp[0];
+    this.renderGroups = [0, 1].map((p) =>
+      g.bind(
+        L.render,
+        [
+          this.frameBuf, W.mats, W.voxels, W.bricks, this.cacheKeys, this.cacheAccum, this.cacheData,
+          this.color.createView(), this.depths[p].createView(), this.skyTex.createView(), this.linRepeat, this.noiseTex.createView(),
+          W.lights, this.probe, this.ind.createView(), this.mods[p].createView(),
+        ],
+        'render' + p,
+      ),
     );
+    this.temporalGroups = [0, 1].map((p) =>
+      g.bind(
+        L.giTemporal,
+        [
+          this.frameBuf, this.ind.createView(), this.mods[p].createView(), this.depths[p].createView(), this.depths[1 - p].createView(),
+          this.mods[1 - p].createView(), this.giHist[1 - p].createView(), this.giHist[p].createView(),
+        ],
+        'giTemporal' + p,
+      ),
+    );
+    this.atrousGroups = [0, 1].map((p) => {
+      const chain = [this.giHist[p], this.giTmp[0], this.giTmp[1], this.giTmp[0]];
+      return [0, 1, 2].map((k) =>
+        g.bind(
+          L.giAtrous,
+          [this.frameBuf, this.atrousParams[k], chain[k].createView(), this.mods[p].createView(), this.depths[p].createView(), this.color.createView(), chain[k + 1].createView()],
+          `giAtrous${p}.${k}`,
+        ),
+      );
+    });
     this.histGroups = [0, 1].map((i) =>
-      g.bind(L.taa, [this.frameBuf, this.color.createView(), this.depth.createView(), this.hist[i].createView(), this.hist[1 - i].createView(), this.linClamp], 'taa' + i),
+      g.bind(L.taa, [this.frameBuf, lit.createView(), this.depths[i].createView(), this.hist[i].createView(), this.hist[1 - i].createView(), this.linClamp], 'taa' + i),
     );
     this.bloomDownGroups = [];
     for (let i = 0; i < BLOOM_LEVELS; i++) {
@@ -295,7 +344,8 @@ export class Renderer {
     f.set(P.fwd, 20);
     u[23] = fd.giStride;
     f.set(P.right, 24);
-    u[27] = (fd.smoothGI ? 1 : 0) | (DEBUG_VIEW << 8);
+    // bit 1: last frame's buffers belong to this resolution (GI history may be reprojected)
+    u[27] = (fd.smoothGI ? 1 : 0) | (this.frameIndex > 0 ? 2 : 0) | (DEBUG_VIEW << 8);
     f.set(P.up, 28);
     u[31] = 0;
     f.set(fd.sunDir, 32);
@@ -337,12 +387,24 @@ export class Renderer {
     pass.setBindGroup(0, this.groups.skygen);
     pass.dispatchWorkgroups(16, 8);
     pass.setPipeline(this.pipes.render);
-    pass.setBindGroup(0, this.groups.render);
+    pass.setBindGroup(0, this.renderGroups[parity]);
     pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
     pass.setPipeline(this.pipes.resolve);
     pass.setBindGroup(0, this.groups.cache);
     pass.dispatchWorkgroups(Math.ceil(this.world.d.cacheSize / 256));
     pass.end();
+    // per-pixel GI: temporal accumulation, then three edge-aware a-trous passes (the last one
+    // multiplies the indirect light back into the frame)
+    const dn = enc.beginComputePass({ label: 'gi-denoise', timestampWrites: timer?.writes('denoise') });
+    dn.setPipeline(this.pipes.giTemporal);
+    dn.setBindGroup(0, this.temporalGroups[parity]);
+    dn.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
+    dn.setPipeline(this.pipes.giAtrous);
+    for (const grp of this.atrousGroups[parity]) {
+      dn.setBindGroup(0, grp);
+      dn.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
+    }
+    dn.end();
     // TAA, bloom, exposure and the final composite are timed together as "post"
     const post = timer?.writes('post');
     const pass2 = enc.beginComputePass({ label: 'post', timestampWrites: post && { querySet: post.querySet, beginningOfPassWriteIndex: post.beginningOfPassWriteIndex } });

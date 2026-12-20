@@ -63,7 +63,6 @@ export interface SimFrameInput {
   stream: StreamCmd | null;
   beam: { origin: [number, number, number]; dir: [number, number, number]; range: number } | null;
   bolt: { target: [number, number, number]; seed: number; intensity: number; strike: boolean } | null;
-  hand: { pos: [number, number, number]; color: [number, number, number]; intensity: number } | null;
   occupancy: boolean;
   region: [number, number, number];
 }
@@ -291,7 +290,7 @@ export class World {
     {
       this.writeSimParams({
         frame: 1, dt: 0.016, time: 0, playerPos: [0, 0, 0], steps: 0, fireSpread: 0, attractor: [0, 0, 0, 0], release: [0, 0, 0, 0],
-        edits: [], spawns: [], stream: null, beam: null, bolt: null, hand: null, occupancy: false, region: [0, 0, 0],
+        edits: [], spawns: [], stream: null, beam: null, bolt: null, occupancy: false, region: [0, 0, 0],
       });
       const enc = dev.createCommandEncoder();
       const p = enc.beginComputePass();
@@ -422,10 +421,6 @@ export class World {
     if (inp.bolt) {
       pf.set([...inp.bolt.target, inp.bolt.seed], 44);
       pf.set([0, inp.bolt.intensity, inp.bolt.strike ? 1 : 0, 0], 48);
-    }
-    if (inp.hand) {
-      pf.set([...inp.hand.pos, inp.hand.intensity], 52);
-      pf.set([...inp.hand.color, 0], 56);
     }
     q.writeBuffer(this.projParams, 0, this.projData);
     if (inp.stream) {

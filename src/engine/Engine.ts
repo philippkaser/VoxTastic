@@ -38,7 +38,7 @@ export interface HudState {
   dead: boolean;
   gpuName: string;
   /** Smoothed GPU milliseconds per pass group (only with timestamp-query support). */
-  gpuMs: { sim: number; trace: number; post: number } | null;
+  gpuMs: { sim: number; trace: number; denoise: number; post: number } | null;
   /** Rigid bodies in motion or asleep (felled trees, loose branches). */
   bodies: number;
 }
@@ -100,7 +100,6 @@ export class Engine {
   private shake = 0;
   private boltState: { target: V3; seed: number; age: number } | null = null;
   private streamKind: 'water' | 'sand' | 'lava' | null = null;
-  private castFlash = 0;
   private renderScale = 1;
   private scaleCooldown = 0;
   private slowTime = 0;
@@ -326,7 +325,6 @@ export class Engine {
       edit: (e) => out.edits.push(e),
       spawn: (p) => {
         out.spawns.push(p);
-        this.castFlash = 1;
       },
       stream: (s) => (out.stream = s),
       beam: (origin, dir, range) => (out.beam = { origin, dir, range }),
@@ -334,7 +332,6 @@ export class Engine {
       release: (vel) => (out.release = [vel[0], vel[1], vel[2], 1]),
       bolt: (t) => {
         this.boltState = { target: t, seed: (Math.random() * 1e6) | 0, age: 0 };
-        this.castFlash = 1;
       },
       blink: (to) => {
         const p = this.player;
@@ -448,10 +445,6 @@ export class Engine {
       if (b.age > 0.4) this.boltState = null;
     }
 
-    const sel = SPELLS[this.spells.selected];
-    this.castFlash = Math.max(0, this.castFlash - dt * 4);
-    const handI = 1.5 + (this.spells.channeling ? 4 : 0) + this.castFlash * 10;
-
     const p = this.player;
     const region: V3 = [Math.floor(p.pos[0]) - OCC_DIM / 2, Math.floor(p.pos[1]) - 24, Math.floor(p.pos[2]) - OCC_DIM / 2];
     const stage = DEBUG.has('nocopy') ? null : (this.stages.find((x) => !x.busy) ?? null);
@@ -469,7 +462,6 @@ export class Engine {
       stream: out.stream ?? null,
       beam: out.beam ?? null,
       bolt,
-      hand: { pos: ctx.hand, color: sel.glow, intensity: handI },
       occupancy: !!stage,
       region,
     };

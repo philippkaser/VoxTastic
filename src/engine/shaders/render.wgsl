@@ -2,6 +2,8 @@
 // Megakernel: primary rays, sun shadows, 1-spp GI feeding a world-space
 // per-voxel-face radiance cache (infinite bounces), water/glass/gloss,
 // volumetric fire/smoke/steam, analytic spell lights, fog.
+// Diffuse indirect light is written out separately (demodulated, per pixel) for the
+// denoiser; outColor holds everything else.
 // ---------------------------------------------------------------------------
 
 @group(0) @binding(0) var<uniform> F: Frame;
@@ -18,6 +20,10 @@
 @group(0) @binding(11) var noiseTex: texture_2d<f32>;
 @group(0) @binding(12) var<storage, read> lights: LightBuf;
 @group(0) @binding(13) var<storage, read_write> probe: array<u32>;
+// per-pixel diffuse indirect: rgb = this frame's GI sample (or the cached value), a = 1 sample / 0 cache / -1 none
+@group(0) @binding(14) var outInd: texture_storage_2d<rgba16float, write>;
+// what the indirect light is multiplied by (albedo, AO, fog...), a = face id or -1
+@group(0) @binding(15) var outMod: texture_storage_2d<rgba16float, write>;
 
 fn loadVox(i: u32) -> u32 { return vox[i]; }
 fn loadBrick(i: u32) -> u32 { return bricks[i]; }
@@ -411,15 +417,6 @@ fn lightGlows(ro: vec3f, rd: vec3f, tMax: f32) -> vec3f {
         let d2 = dot(q, q);
         acc += L.color * (exp(-d2 / (L.width * L.width)) * 0.6 + 0.04 * L.width * L.width / (d2 + 0.05 * VS * VS));
       }
-    } else if (L.kind == 2u) {
-      // the caster's hand: a small focused orb, no big halo
-      let oc = L.pos - ro;
-      let tc = dot(oc, rd);
-      if (tc > 0.0 && tc < tMax + 0.2 * VS) {
-        let q = oc - rd * tc;
-        let d2 = dot(q, q) / (VS * VS);
-        acc += L.color * (exp(-d2 / 0.0035) * 0.5 + 0.0004 / (d2 + 0.002));
-      }
     } else {
       let oc = L.pos - ro;
       let tc = dot(oc, rd);
@@ -448,7 +445,8 @@ fn caustic(p: vec3f) -> f32 {
   return 0.45 + 2.2 * pow(clamp(v, 0.0, 1.0), 6.0);
 }
 
-fn shadeSecondary(h: TraceResult, ro: vec3f, rd: vec3f, underwater: bool) -> vec3f {
+// missInd: indirect light to assume where the cache has nothing yet (x < 0: sky-based guess)
+fn shadeSecondary(h: TraceResult, ro: vec3f, rd: vec3f, underwater: bool, missInd: vec3f) -> vec3f {
   let m = vmat(h.voxel);
   let pos = ro + rd * h.t;
   let n = faceNormal(h.face);
@@ -467,7 +465,7 @@ fn shadeSecondary(h: TraceResult, ro: vec3f, rd: vec3f, underwater: bool) -> vec
     let ndl = max(dot(n, F.sunDir), 0.0);
     direct = 0.0;
     if (ndl > 0.0) { direct = ndl * shadowVis(pos, n, F.sunDir); }
-    ind = fallbackAmbient(n);
+    ind = select(missInd, fallbackAmbient(n), missInd.x < 0.0);
   }
   if (underwater) { direct *= caustic(pos); }
   return alb * (F.sunColor * direct + ind) + em;
@@ -494,7 +492,7 @@ fn shadeWaterSurface(pos: vec3f, nIn: vec3f, faceN: vec3f, rd: vec3f, deepFallba
   var Lr: vec3f;
   if (fres > 0.045) {
     let gr = traceRay(pos + faceN * 0.003, rr, 320.0 * VS, TM_PRIMARY);
-    if (gr.hit) { Lr = shadeSecondary(gr, pos, rr, false); } else { Lr = skyFull(pos, rr); }
+    if (gr.hit) { Lr = shadeSecondary(gr, pos, rr, false, vec3f(-1.0)); } else { Lr = skyFull(pos, rr); }
     Lr = Lr * gr.trans + gr.inscat;
   } else {
     Lr = skyRadiance(rr);
@@ -504,7 +502,7 @@ fn shadeWaterSurface(pos: vec3f, nIn: vec3f, faceN: vec3f, rd: vec3f, deepFallba
     let rt = refract(rd, n, 1.0 / 1.33);
     let o = pos - faceN * 0.003;
     let gt = traceRay(o, rt, 160.0 * VS, TM_MEDIUM);
-    if (gt.hit) { Lt = shadeSecondary(gt, o, rt, true); }
+    if (gt.hit) { Lt = shadeSecondary(gt, o, rt, true, vec3f(-1.0)); }
     Lt = Lt * gt.trans + gt.inscat;
   }
   var spec = vec3f(0.0);
@@ -515,7 +513,14 @@ fn shadeWaterSurface(pos: vec3f, nIn: vec3f, faceN: vec3f, rd: vec3f, deepFallba
   return mix(Lt, Lr, fres) + spec;
 }
 
-fn shadePrimary(h: TraceResult, ro: vec3f, rd: vec3f, doGI: bool, s: ptr<function, u32>) -> vec3f {
+struct Shade {
+  rest: vec3f,  // everything but the diffuse indirect term
+  mul: vec3f,   // diffuse indirect weight (albedo x AO x gloss/glass share)
+  ind: vec3f,   // indirect irradiance: this frame's GI sample or the cached value
+  flag: f32,    // 1 = fresh sample, 0 = cached value, -1 = no diffuse indirect here
+};
+
+fn shadePrimary(h: TraceResult, ro: vec3f, rd: vec3f, doGI: bool, s: ptr<function, u32>) -> Shade {
   let m = vmat(h.voxel);
   let rc = matRClass(m);
   let n = faceNormal(h.face);
@@ -524,7 +529,7 @@ fn shadePrimary(h: TraceResult, ro: vec3f, rd: vec3f, doGI: bool, s: ptr<functio
   if (rc == RC_WATER) {
     var wn = n;
     if (h.face == 2u) { wn = waveNormal(pos.xz); }
-    return shadeWaterSurface(pos, wn, n, rd, waterDeep());
+    return Shade(shadeWaterSurface(pos, wn, n, rd, waterDeep()), vec3f(0.0), vec3f(0.0), -1.0);
   }
 
   let alb = albedoOf(h.voxel, h.cell, h.face);
@@ -556,19 +561,26 @@ fn shadePrimary(h: TraceResult, ro: vec3f, rd: vec3f, doGI: bool, s: ptr<functio
     let o = pos + n * 0.003;
     let g = traceRay(o, dir, F.giDistance, TM_MEDIUM);
     var Lg = g.inscat;
-    if (g.hit) { Lg += g.trans * shadeSecondary(g, o, dir, false); }
+    // a surface the cache has not seen yet (e.g. a cave wall behind the camera) is assumed to be
+    // lit like this one, not by open sky: enclosed spaces stay dark
+    if (g.hit) { Lg += g.trans * shadeSecondary(g, o, dir, false, select(vec3f(-1.0), irr.rgb, irr.w >= 0.0)); }
     else { Lg += g.trans * skyRadiance(dir); }
     cacheAccumulate(cacheKey(h.cell, h.face), Lg, direct);
-    giSample = Lg;
+    // the per-pixel copy is clamped so the odd ray into lava or a sunlit wall doesn't sparkle
+    giSample = Lg * min(1.0, 16.0 / max(luminance(Lg), 1e-4));
   }
 
   var ind: vec3f;
-  if (irr.w >= 0.0) { ind = irr.rgb; }
-  else if (giSample.x >= 0.0) { ind = giSample * 0.5 + fallbackAmbient(n) * 0.5; }
+  var flag = 0.0;
+  if (giSample.x >= 0.0) { ind = giSample; flag = 1.0; }
+  else if (irr.w >= 0.0) { ind = irr.rgb; }
   else { ind = fallbackAmbient(n); }
 
-  let ao = mix(0.5, 1.0, voxelAO(h.cell, h.face, pos));
-  var col = alb * (F.sunColor * direct + ind * ao + pointLights(pos, n) * mix(1.0, ao, 0.5)) + em;
+  // the per-pixel GI rays already see nearby occluders; voxel AO only sharpens the contact
+  // shadow the denoiser softens
+  let ao = mix(0.62, 1.0, voxelAO(h.cell, h.face, pos));
+  var mul = alb * ao;
+  var col = alb * (F.sunColor * direct + pointLights(pos, n) * mix(1.0, ao, 0.5)) + em;
 
   // foliage translucency
   let kind = matKind(m);
@@ -585,35 +597,43 @@ fn shadePrimary(h: TraceResult, ro: vec3f, rd: vec3f, doGI: bool, s: ptr<functio
     let rr = normalize(reflect(rd, n) + (vec3f(rnd(s), rnd(s), rnd(s)) - 0.5) * rough * 0.6);
     let g = traceRay(pos + n * 0.003, rr, 220.0 * VS, TM_PRIMARY);
     var Lr: vec3f;
-    if (g.hit) { Lr = shadeSecondary(g, pos, rr, false); } else { Lr = skyFull(pos, rr); }
+    if (g.hit) { Lr = shadeSecondary(g, pos, rr, false, vec3f(-1.0)); } else { Lr = skyFull(pos, rr); }
     Lr = Lr * g.trans + g.inscat;
     if (rc == RC_GLASS) {
       let o = pos - n * 0.003;
       let gt = traceRay(o, rd, 200.0 * VS, TM_MEDIUM);
       var Lt = vec3f(0.0);
-      if (gt.hit) { Lt = shadeSecondary(gt, o, rd, false); } else { Lt = skyFull(o, rd); }
+      if (gt.hit) { Lt = shadeSecondary(gt, o, rd, false, vec3f(-1.0)); } else { Lt = skyFull(o, rd); }
       Lt = Lt * gt.trans + gt.inscat;
       col = mix(mix(Lt * alb, col, 0.25), Lr, fres);
+      mul *= 0.25 * (1.0 - fres);
     } else {
-      col = mix(col, Lr, fres * (1.0 - rough * 2.5));
+      let f = fres * (1.0 - rough * 2.5);
+      col = mix(col, Lr, f);
+      mul *= 1.0 - f;
     }
   }
   let dbg = (F.flags >> 8u) & 15u;
   if (dbg != 0u) {
-    if (dbg == 1u) { return vec3f(direct); }
-    if (dbg == 2u) { return ind; }
-    if (dbg == 3u) { return alb; }
-    if (dbg == 4u) { return vec3f(max(irr.w, 0.0)); }
-    if (dbg == 5u) { return vec3f(select(0.0, 1.0, irr.w >= 0.0), select(0.0, 1.0, giSample.x >= 0.0), 0.0); }
+    var dc = vec3f(0.0);
+    if (dbg == 1u) { dc = vec3f(direct); }
+    if (dbg == 2u) { return Shade(vec3f(0.0), vec3f(1.0), ind, flag); }
+    if (dbg == 3u) { dc = alb; }
+    if (dbg == 4u) { dc = vec3f(max(irr.w, 0.0)); }
+    if (dbg == 5u) { dc = vec3f(select(0.0, 1.0, irr.w >= 0.0), select(0.0, 1.0, giSample.x >= 0.0), 0.0); }
+    return Shade(dc, vec3f(0.0), vec3f(0.0), -1.0);
   }
-  return col;
+  return Shade(col, mul, ind, flag);
 }
 
-fn applyFog(col: vec3f, ro: vec3f, rd: vec3f, t: f32) -> vec3f {
+struct Fog { mul: vec3f, add: vec3f };
+
+// fogged = col * mul + add
+fn fogOf(ro: vec3f, rd: vec3f, t: f32) -> Fog {
   if (F.underwater > 0.5) {
     let T = exp(-WATER_SIG * min(t / VS, 400.0) * 0.6);
     let fogc = vec3f(0.01, 0.06, 0.075) * (F.skyAmbient * 2.0 + F.sunColor * 0.3);
-    return col * T + fogc * (1.0 - T);
+    return Fog(T, fogc * (1.0 - T));
   }
   // fog is evaluated in units (25 cm) so it looks the same at every voxel size
   let d = min(t, 6000.0 * VS) / VS;
@@ -631,7 +651,7 @@ fn applyFog(col: vec3f, ro: vec3f, rd: vec3f, t: f32) -> vec3f {
   let hd = normalize(vec3f(rd.x, max(rd.y, 0.02), rd.z));
   let sunGlow = F.sunColor * pow(max(dot(rd, F.sunDir), 0.0), 10.0) * 0.35 * F.sunVis;
   let fogc = skyRadiance(hd) * 0.9 + sunGlow;
-  return mix(col, fogc, ft);
+  return Fog(vec3f(1.0 - ft), fogc * ft);
 }
 
 fn background(ro: vec3f, rd: vec3f, depth: ptr<function, f32>, s: ptr<function, u32>) -> vec3f {
@@ -673,24 +693,28 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   else if (gs == 2u) { giOn = ((px.x + px.y + F.frame) & 1u) == 0u; }
   else { giOn = (((px.x & 1u) + ((px.y & 1u) << 1u) + F.frame) & 3u) == 0u; }
 
-  var col: vec3f;
+  var sh = Shade(vec3f(0.0), vec3f(0.0), vec3f(0.0), -1.0);
   var depth = 1e5;
   if (h.hit) {
     depth = h.t;
-    col = shadePrimary(h, ro, rd, giOn, &seed);
+    sh = shadePrimary(h, ro, rd, giOn, &seed);
   } else if (max(max(h.trans.x, h.trans.y), h.trans.z) > 0.0) {
-    col = background(ro, rd, &depth, &seed);
+    sh.rest = background(ro, rd, &depth, &seed);
   } else {
-    col = vec3f(0.0);
     depth = h.t;
   }
-  col = col * h.trans + h.inscat;
-  col = applyFog(col, ro, rd, depth);
+  let fog = fogOf(ro, rd, depth);
+  var col = (sh.rest * h.trans + h.inscat) * fog.mul + fog.add;
   col += lightGlows(ro, rd, depth);
   col = clamp(col, vec3f(0.0), vec3f(6.0e4));
+  let mul = sh.mul * h.trans * fog.mul;
+  var face = -1.0;
+  if (sh.flag >= 0.0) { face = f32(h.face); }
 
   textureStore(outColor, px, vec4f(col, 1.0));
   textureStore(outDepth, px, vec4f(depth, 0.0, 0.0, 0.0));
+  textureStore(outInd, px, vec4f(min(sh.ind, vec3f(6.0e4)), sh.flag));
+  textureStore(outMod, px, vec4f(mul, face));
 
   if (px.x == res.x / 2u && px.y == res.y / 2u) {
     probe[0] = select(0u, 1u, h.hit);

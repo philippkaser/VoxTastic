@@ -9,14 +9,15 @@ Burn down a forest and watch the fire climb the trunks and leave charcoal and as
 ### Rendering
 - **Hierarchical voxel ray tracing:** one DDA walks three levels: 32³ chunks, 8³ bricks and single voxels. Every brick keeps a 512-bit occupancy mask, so empty voxels are skipped without touching voxel memory. Bricks and chunks made entirely of water are crossed in one step, with their absorption integrated analytically. Every pixel is a real ray, not a rasterised mesh.
 - **Fine voxels:** the default *Ultra* detail uses voxels of about 8 cm (27× the voxels of *Classic* 25 cm), and *Extreme* goes to about 6 cm on the smaller worlds. *Fine* (12.5 cm) suits weaker GPUs. The world keeps its physical size, so the same island simply gets more detail.
-- **Global illumination with a world-space radiance cache:** each visible voxel face gathers cosine-weighted GI rays into a hashed per-face cache. Secondary hits read the cache, so light bounces build up over frames (infinite-bounce GI). Fire, lava, crystals and spells light the world.
+- **Global illumination with a world-space radiance cache:** each visible voxel face gathers cosine-weighted GI rays into a hashed per-face cache. Secondary hits read the cache, so light bounces build up over frames (infinite-bounce GI). Fire, lava, crystals and spells light the world. There is no light on the player: what you see is lit by the sun, the sky, bounced light and emissive voxels.
+- **Per-pixel denoised GI:** each pixel's own GI ray (shaded with the cache where it lands) gives indirect light at pixel resolution: contact shadows, dim crevices, light creeping under overhangs. The samples are accumulated over time along reprojected voxel planes and blurred with an edge-aware à-trous filter that never crosses a face or a depth step. Surfaces the cache hasn't seen yet borrow the pixel's own lighting instead of sky light, so caves and rooms stay dark.
 - **Physically based sky:** Nishita single-scattering atmosphere, a sun disk, volumetric-looking clouds with cloud shadows, and a moon and stars at night. Time of day changes the light.
 - **Water:** animated normals, Fresnel reflection, refraction, absorption and caustics. Glass and ice refract light, and polished materials give glossy reflections.
 - **Volumetrics:** fire, smoke and steam are ray-marched participating media. Spells and projectiles cast coloured point and beam lights.
 - **Post-processing:** temporal anti-aliasing with YCoCg variance clipping, physically based bloom (6 levels), auto exposure, AgX tonemapping, a sharpen pass and a vignette.
 - **Dynamic resolution:** the render scale adapts to hold your frame rate.
 - **Cost-aware shading:** distant pixels reuse the sun visibility already averaged in the GI cache instead of tracing their own shadow ray. Water traces its reflection and refraction rays only where their Fresnel weight is visible. GI lighting is stored at about 17–25 cm resolution whatever the voxel size, while shadows and AO stay per voxel.
-- **GPU timings:** on browsers with `timestamp-query`, the F3 overlay shows milliseconds for simulation, tracing and post-processing.
+- **GPU timings:** on browsers with `timestamp-query`, the F3 overlay shows milliseconds for simulation, tracing, GI denoising and post-processing.
 
 ### Simulation (all on the GPU)
 - **Cellular automaton:** a Margolus 2×2×2 block automaton runs over *active bricks only*, so a quiet world costs almost nothing.
@@ -95,7 +96,7 @@ src/
     scale.ts       voxel scale (voxels per 25 cm unit) shared by gameplay code
     World.ts       voxel/brick/particle buffers, worldgen + simulation passes
     Bodies.ts      rigid bodies: detach test, CPU physics, GPU stamping and readbacks
-    Renderer.ts    ray tracing, GI cache, TAA, bloom, exposure, composite
+    Renderer.ts    ray tracing, GI cache, GI denoiser, TAA, bloom, exposure, composite
     Player.ts      first-person physics against a 64³ occupancy readback
     Spells.ts      spell book
     Audio.ts       procedural sound
@@ -105,6 +106,7 @@ src/
       common.wgsl  voxel layout, frame uniforms, hashes
       trace.wgsl   chunk → brick (bitmask) → voxel DDA with volumetric media
       render.wgsl  primary shading, reflections/refraction, GI cache
+      denoise.wgsl per-pixel GI: temporal accumulation + edge-aware à-trous
       post.wgsl    TAA, bloom, exposure, composite, sky LUT
       worldgen.wgsl / trees.wgsl   island generator
       sim.wgsl     active-brick scheduling, Margolus CA, structural support, detach candidates

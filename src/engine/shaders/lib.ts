@@ -15,6 +15,7 @@ import editsSrc from './edits.wgsl?raw';
 import projSrc from './projectiles.wgsl?raw';
 import giSrc from './gicache.wgsl?raw';
 import bodiesSrc from './bodies.wgsl?raw';
+import denoiseSrc from './denoise.wgsl?raw';
 import { MAT_KEYS, Kind, RClass } from '../materials';
 import { giShift } from '../config';
 
@@ -67,6 +68,7 @@ const edits = sections(editsSrc);
 const proj = sections(projSrc);
 const gi = sections(giSrc);
 const bodies = sections(bodiesSrc);
+const dn = sections(denoiseSrc);
 
 export function buildShaders(c: ShaderConfig) {
   const h = header(c);
@@ -80,6 +82,8 @@ export function buildShaders(c: ShaderConfig) {
     composite: [h, commonSrc, post.composite].join('\n'),
     skygen: [h, commonSrc, skySrc, post.skygen].join('\n'),
     resolve: [h, commonSrc, gi.resolve].join('\n'),
+    giTemporal: [h, commonSrc, dn.giCommon, dn.giTemporal].join('\n'),
+    giAtrous: [h, commonSrc, dn.giCommon, dn.giAtrous].join('\n'),
     clearCache: [h, commonSrc, gi.clearCache].join('\n'),
     worldgen: [h, commonSrc, matfnsSrc, noiseSrc, worldgenSrc, treesSrc].join('\n'),
     compactClear: simBase + sim.compactClear,

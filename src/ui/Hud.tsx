@@ -99,7 +99,7 @@ export function Hud({ hud, toasts, showStats, onSelect }: Props) {
           </div>
           {hud.gpuMs && (
             <div>
-              gpu sim {hud.gpuMs.sim.toFixed(1)} · trace {hud.gpuMs.trace.toFixed(1)} · post {hud.gpuMs.post.toFixed(1)} ms
+              gpu sim {hud.gpuMs.sim.toFixed(1)} · trace {hud.gpuMs.trace.toFixed(1)} · gi {hud.gpuMs.denoise.toFixed(1)} · post {hud.gpuMs.post.toFixed(1)} ms
             </div>
           )}
           <div>active bricks {hud.activeBricks.toLocaleString()}</div>

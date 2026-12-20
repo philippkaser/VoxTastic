@@ -2,7 +2,7 @@
 // Each named pass gets a begin/end pair; results are read back without stalling (skipped while a
 // readback is in flight) and smoothed for display.
 
-export const TIMED_PASSES = ['sim', 'trace', 'post'] as const;
+export const TIMED_PASSES = ['sim', 'trace', 'denoise', 'post'] as const;
 export type TimedPass = (typeof TIMED_PASSES)[number];
 
 export class GpuTimer {
@@ -12,7 +12,7 @@ export class GpuTimer {
   private busy = false;
   private used = new Set<TimedPass>();
   /** Smoothed milliseconds per pass. */
-  readonly ms: Record<TimedPass, number> = { sim: 0, trace: 0, post: 0 };
+  readonly ms: Record<TimedPass, number> = { sim: 0, trace: 0, denoise: 0, post: 0 };
 
   constructor(device: GPUDevice) {
     const n = TIMED_PASSES.length * 2;
