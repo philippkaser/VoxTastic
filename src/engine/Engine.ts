@@ -8,10 +8,11 @@ import { Input } from './Input';
 import { Audio } from './Audio';
 import { SPELLS, SpellSystem, type SpellCtx, type ProbeHit, type V3 } from './Spells';
 import { computeSky } from './sky';
-import { QUALITY, worldShape, voxelBytes, type Settings, type WorldParams } from './config';
+import { QUALITY, worldShape, voxelBytes, giShift, type Settings, type WorldParams } from './config';
 import { setVoxelScale, VS } from './scale';
 import { materialName } from './materials';
 import { GpuTimer } from './GpuTimer';
+import { Bodies } from './Bodies';
 
 export interface HudState {
   fps: number;
@@ -38,6 +39,8 @@ export interface HudState {
   gpuName: string;
   /** Smoothed GPU milliseconds per pass group (only with timestamp-query support). */
   gpuMs: { sim: number; trace: number; post: number } | null;
+  /** Rigid bodies in motion or asleep (felled trees, loose branches). */
+  bodies: number;
 }
 
 export interface EngineCallbacks {
@@ -71,6 +74,9 @@ export class Engine {
   gpu: GPUContext;
   world!: World;
   renderer!: Renderer;
+  bodies!: Bodies;
+  /** Edits queued from the console or automated tests (applied next frame). */
+  debugEdits: EditCmd[] = [];
   player!: Player;
   occ!: Occupancy;
   input: Input;
@@ -136,7 +142,7 @@ export class Engine {
         `This world needs ${(bytes / 2 ** 20).toFixed(0)} MB in one buffer, but your GPU allows ${(limit / 2 ** 20).toFixed(0)} MB. Pick a smaller world or a coarser voxel size.`,
       );
     }
-    const giGroups = ws.wx / (ws.vs > 1 ? 2 : 1);
+    const giGroups = ws.wx >> giShift(ws.vs);
     const dims = {
       wx: ws.wx,
       wy: ws.wy,
@@ -152,7 +158,20 @@ export class Engine {
     this.world = new World(this.gpu, dims);
     this.world.createResources();
     this.renderer = new Renderer(this.gpu, this.world);
-    await Promise.all([this.world.createPipelines(sh), this.renderer.init(sh)]);
+    this.bodies = new Bodies(this.gpu, this.world);
+    await Promise.all([this.world.createPipelines(sh), this.renderer.init(sh), this.bodies.init(sh)]);
+    this.world.bodies = this.bodies;
+    this.bodies.events = {
+      detach: (pos, size) => {
+        if (size > 4) this.audio.creak(len(sub(pos, this.player.eyePos())) / VS);
+      },
+      impact: (pos, strength, size) => {
+        const d = len(sub(pos, this.player.eyePos())) / VS;
+        const s = Math.min(3, Math.log10(1 + size) * Math.min(1, strength / 20));
+        this.audio.thud(d, s);
+        this.shake = Math.min(3, this.shake + (s * 6) / Math.max(12, d));
+      },
+    };
     onProgress(0.12, 'Shaping the land');
     await this.world.generate((p, m) => onProgress(0.12 + p * 0.8, m));
 
@@ -400,6 +419,7 @@ export class Engine {
 
     const out: Parameters<Engine['makeCtx']>[0] = { edits: [], spawns: [], stream: null, beam: null };
     const ctx = this.makeCtx(out);
+    if (this.debugEdits.length) out.edits.push(...this.debugEdits.splice(0, 8));
     const I = this.input;
     if (!this.paused && this.player.ready && this.player.health > 0) {
       this.spells.update(ctx, dt, {
@@ -513,6 +533,7 @@ export class Engine {
     const enc = dev.createCommandEncoder({ label: 'frame' });
     if (!this.timer && this.gpu.timestamps) this.timer = new GpuTimer(dev);
     const timer = this.timer;
+    this.bodies.update(dt);
     if (!DEBUG.has('nosim')) this.world.encodeSim(enc, inp, timer?.writes('sim'));
     if (!DEBUG.has('norender')) this.renderer.encode(enc, this.targetView(), timer ?? undefined);
     const timed = timer?.resolve(enc) ?? false;
@@ -526,6 +547,7 @@ export class Engine {
       stage.busy = true;
     }
     dev.queue.submit([enc.finish()]);
+    this.bodies.afterSubmit();
     if (timed) timer!.read();
     this.inflight++;
     dev.queue.onSubmittedWorkDone().then(
@@ -629,6 +651,7 @@ export class Engine {
       this.stats.particles = misc[5];
       this.stats.active = misc[2];
       this.stats.fire = misc[1];
+      if (misc[8]) this.bodies.candidate(misc[8], [...this.player.pos] as V3);
       const ne = Math.min(misc[4], 32);
       const eye = this.player.eyePos();
       const mf = new Float32Array(data, MISC_OFF, MISC_WORDS);
@@ -722,6 +745,7 @@ export class Engine {
       dead: p.health <= 0,
       gpuName: this.gpuName,
       gpuMs: this.timer ? { ...this.timer.ms } : null,
+      bodies: this.bodies.count,
     });
   }
 }

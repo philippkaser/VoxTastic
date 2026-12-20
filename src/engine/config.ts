@@ -1,10 +1,11 @@
-export type WorldSize = 'small' | 'medium' | 'large' | 'huge';
+export type WorldSize = 'tiny' | 'small' | 'medium' | 'large' | 'huge';
 export type Quality = 'low' | 'medium' | 'high' | 'ultra';
 /** Voxels per 25 cm. Everything in the game is authored in 25 cm "units" and multiplied by this. */
-export type Detail = 1 | 2 | 3;
+export type Detail = 1 | 2 | 3 | 4;
 
 /** Physical world footprints, in 25 cm units (the world is 128 units = 32 m tall). */
 export const WORLD_SIZES: Record<WorldSize, { units: number; label: string }> = {
+  tiny: { units: 192, label: 'Glade · 48 m' },
   small: { units: 256, label: 'Islet · 64 m' },
   medium: { units: 384, label: 'Isle · 96 m' },
   large: { units: 512, label: 'Archipelago · 128 m' },
@@ -15,7 +16,13 @@ export const DETAILS: Record<Detail, { label: string; hint: string }> = {
   1: { label: 'Classic · 25 cm voxels', hint: 'Chunky, lightest on the GPU' },
   2: { label: 'Fine · 12.5 cm voxels', hint: '8× the voxels of Classic' },
   3: { label: 'Ultra · 8 cm voxels', hint: '27× the voxels of Classic' },
+  4: { label: 'Extreme · 6 cm voxels', hint: '64× the voxels of Classic, for high-end GPUs' },
 };
+
+/** The GI cache groups 2^shift voxels per axis, so its cost stays near Classic's as voxels shrink. */
+export function giShift(vs: number): number {
+  return vs >= 4 ? 2 : vs > 1 ? 1 : 0;
+}
 
 export interface WorldShape {
   wx: number;
@@ -38,7 +45,7 @@ export function voxelBytes(s: WorldShape): number {
 
 /** Hard limits of the packed GI cache key (10 bits x/z, 8 bits y, after GI grouping). */
 export function shapeSupported(s: WorldShape): boolean {
-  const g = s.vs > 1 ? 2 : 1;
+  const g = 1 << giShift(s.vs);
   return s.wx / g <= 1024 && s.wz / g <= 1024 && s.wy / g <= 256;
 }
 

@@ -222,6 +222,19 @@ export class Audio {
   hurt() {
     this.tone(160, 0.18, 0.15, 'sawtooth', 0, 90);
   }
+  /** Wood giving way: a dry crack and a low groan. */
+  creak(dist: number) {
+    const a = this.atten(dist, 30);
+    this.burst({ dur: 0.12, freq: 2600, type: 'bandpass', q: 2, gain: 0.5 * a });
+    this.burst({ dur: 0.09, freq: 1800, type: 'bandpass', q: 2, gain: 0.35 * a, delay: 0.1 });
+    this.tone(95, 0.9, 0.12 * a, 'sawtooth', 0.05, 60);
+  }
+  /** Something heavy hitting the ground. */
+  thud(dist: number, size: number) {
+    const a = this.atten(dist, 30) * Math.min(1, 0.25 + size * 0.25);
+    this.burst({ dur: 0.35 + size * 0.1, freq: 260, sweepTo: 60, gain: 0.7 * a, rate: 0.6 });
+    this.tone(48, 0.4 + size * 0.1, 0.45 * a, 'sine', 0, 30);
+  }
   rumble() {
     this.burst({ dur: 0.9, freq: 220, sweepTo: 70, gain: 0.45, rate: 0.4 });
     this.tone(55, 0.7, 0.25, 'sine', 0, 40);

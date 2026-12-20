@@ -6,6 +6,7 @@ fn compactClear() {
   atomicStore(&misc[M_FIRE], 0u);
   atomicStore(&misc[M_LAVA], 0u);
   atomicStore(&misc[M_WATERMOVE], 0u);
+  atomicStore(&misc[M_DETACH], 0u);
 }
 
 //#entry compact
@@ -71,6 +72,7 @@ fn heatOf(w: u32) -> f32 {
   let m = vmat(w);
   if (m == MAT_FIRE) { return 1.0; }
   if (m == MAT_BURNING_WOOD) { return 1.4; }
+  if (m == MAT_BURNING_LEAVES) { return 1.0; }
   if (m == MAT_LAVA) { return 3.5; }
   if (m == MAT_EMBER) { return select(0.0, 0.5, vdata(w) > 90u); }
   if (m == MAT_CHARCOAL) { return select(0.0, 0.12, vdata(w) > 160u); }
@@ -82,6 +84,7 @@ fn igniteWord(w: u32, s: ptr<function, u32>) -> u32 {
   let into = matBurnInto(m);
   if (into == MAT_FIRE) { return mkvox(MAT_FIRE, 170u + u32(rnd(s) * 85.0), vtint(w)); }
   if (into == MAT_BURNING_WOOD) { return (w & 0x7F000000u) | mkvox(MAT_BURNING_WOOD, 190u + u32(rnd(s) * 65.0), vtint(w)); }
+  if (into == MAT_BURNING_LEAVES) { return (w & 0x7F000000u) | mkvox(MAT_BURNING_LEAVES, 140u + u32(rnd(s) * 100.0), vtint(w)); }
   if (into == MAT_DIRT) { return mkvox(MAT_DIRT, 0u, 10u + u32(rnd(s) * 40.0)); }
   if (into == MAT_EMBER) { return mkvox(MAT_EMBER, 255u, vtint(w)); }
   return w;
@@ -147,7 +150,7 @@ fn step(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u
             break;
           }
           if (m == MAT_FIRE) { w[i] = select(0u, steamWord(&s), rnd(&s) < 0.5); break; }
-          if (m == MAT_BURNING_WOOD) {
+          if (m == MAT_BURNING_WOOD || m == MAT_BURNING_LEAVES) {
             w[i] = (wi & 0x7F000000u) | mkvox(MAT_CHARCOAL, 30u, vtint(wi));
             if (rnd(&s) < 0.3) { w[j] = steamWord(&s); }
             break;
@@ -179,14 +182,31 @@ fn step(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u
       case MAT_BURNING_WOOD: {
         // flames
         for (var j = 0u; j < 8u; j++) {
-          if (j != i && vmat(w[j]) == MAT_AIR && !visParticle(w[j]) && rnd(&s) < 0.09) {
+          if (j != i && vmat(w[j]) == MAT_AIR && !visParticle(w[j]) && rnd(&s) < 0.07) {
             w[j] = mkvox(MAT_FIRE, 140u + u32(rnd(&s) * 100.0), 0u);
           }
         }
-        if (rnd(&s) < 0.10) {
+        // a trunk smoulders for half a minute before it chars through
+        if (rnd(&s) < 0.035) {
           if (d <= 1u) {
             if (rnd(&s) < 0.72) { w[i] = (wi & 0x7F000000u) | mkvox(MAT_CHARCOAL, 255u, vtint(wi)); }
             else { w[i] = mkvox(MAT_EMBER, 255u, vtint(wi)); }
+          } else { w[i] = withData(wi, d - 1u); }
+        }
+      }
+      case MAT_BURNING_LEAVES: {
+        for (var j = 0u; j < 8u; j++) {
+          if (j != i && vmat(w[j]) == MAT_AIR && !visParticle(w[j]) && rnd(&s) < 0.05) {
+            w[j] = mkvox(MAT_FIRE, 110u + u32(rnd(&s) * 90.0), 0u);
+          }
+        }
+        // a few seconds of glowing in place, then most of the leaf goes up in flame; some ash drifts down
+        if (rnd(&s) < 0.2) {
+          if (d <= 1u) {
+            let r = rnd(&s);
+            if (r < 0.1) { w[i] = (wi & 0x7F000000u) | mkvox(MAT_CHARCOAL, 200u, vtint(wi)); }
+            else if (r < 0.22) { w[i] = mkvox(MAT_ASH, 0u, vtint(wi)); }
+            else { w[i] = mkvox(MAT_FIRE, 120u + u32(rnd(&s) * 80.0), 0u); }
           } else { w[i] = withData(wi, d - 1u); }
         }
       }
@@ -327,6 +347,33 @@ fn step(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u
     }
   }
 
+  // ---------------- the open sea is a reservoir ----------------
+  // A one-voxel film of water lying on the sea surface sinks into it, and holes in the sea's top layer refill.
+  // Poured water merges into the ocean instead of spreading over it, and the sea never drains.
+  for (var i = 0u; i < 8u; i++) {
+    let c = o + vec3i(i32(i & 1u), i32((i >> 1u) & 1u), i32((i >> 2u) & 1u));
+    if (c.y != SEA_LEVEL + 1 && c.y != SEA_LEVEL) { continue; }
+    let wi = w[i];
+    if (visParticle(wi) || moved[i]) { continue; }
+    let m = vmat(wi);
+    if (m != MAT_WATER && m != MAT_AIR) { continue; }
+    let layer = (i >> 1u) & 1u;
+    var below: u32;
+    var above: u32;
+    if (layer == 1u) { below = w[i - 2u]; above = voxAtA(c + vec3i(0, 1, 0)); }
+    else { below = voxAtA(c - vec3i(0, 1, 0)); above = w[i + 2u]; }
+    if (visParticle(below) || vmat(below) != MAT_WATER) { continue; }
+    if (c.y == SEA_LEVEL + 1 && m == MAT_WATER) {
+      if (vmat(above) != MAT_WATER && rnd(&s) < 0.1) { w[i] = 0u; }
+    } else if (c.y == SEA_LEVEL && m == MAT_AIR) {
+      let na = w[i ^ 1u];
+      let nb = w[i ^ 4u];
+      if (vmat(na) == MAT_WATER && vmat(nb) == MAT_WATER && !visParticle(na) && !visParticle(nb) && rnd(&s) < 0.05) {
+        w[i] = withData(waterWord(&s), 0u);
+      }
+    }
+  }
+
   // energy diffusion: moving water wakes resting water
   var emax = 0u;
   for (var i = 0u; i < 8u; i++) {
@@ -349,14 +396,19 @@ fn step(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u
 
 // ===================== Structural support (trees) =====================
 //#entry support
-const SUPPORT_LIMIT: u32 = 118u;
+// Cells whose support distance keeps rising have probably lost their anchor. The CPU flood-fills the
+// structure around one such cell per frame (picked at random) and turns it into a rigid body if it is loose.
+// Hitting the limit is the fallback for whatever that misses (tiny fragments): the cell crumbles as debris.
+const SUPPORT_LIMIT: u32 = 124u;
+const DETACH_MIN: u32 = 8u;
 var<workgroup> tile: array<u32, 1000>;
 
 fn isStructW(w: u32) -> bool { return !visParticle(w) && matKind(vmat(w)) == K_STRUCT; }
 fn isAnchorW(w: u32) -> bool {
   if (visParticle(w)) { return false; }
-  let k = matKind(vmat(w));
-  return k == K_STATIC || k == K_SEMI || k == K_GRANULAR;
+  let m = vmat(w);
+  let k = matKind(m);
+  return (k == K_STATIC || k == K_SEMI || k == K_GRANULAR) && !isTreeDebris(m);
 }
 fn tileIdx(l: vec3i) -> u32 { return u32(l.x + 1 + (l.y + 1) * 10 + (l.z + 1) * 100); }
 
@@ -416,6 +468,11 @@ fn support(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li
       spawnParticle(c, withSupport(cw, 0u), v, PMODE_BALLISTIC);
       continue;
     }
+    if (isStructW(cw) && vsupport(cw) > vsupport(origW[k]) && vsupport(cw) >= DETACH_MIN) {
+      // random winner among this frame's rising cells: 11 hash bits above the brick index + 1
+      let key = (pcg(vidx(c) ^ P.seed) & 0xFFE00000u) | ((b + 1u) & 0x1FFFFFu);
+      atomicMax(&misc[M_DETACH], key);
+    }
     if (cw != origW[k]) {
       let i = vidx(c);
       casStore(i, origW[k], cw);
@@ -455,9 +512,10 @@ fn summarizeBrick(b: u32, li: u32) {
     kmin = min(kmin, key);
     kmax = max(kmax, key);
     if (m != 0u) { c += 1u; bits |= 1u << k; }
-    if (m == MAT_FIRE || m == MAT_BURNING_WOOD) { f += 1u; }
+    if (m == MAT_FIRE || m == MAT_BURNING_WOOD || m == MAT_BURNING_LEAVES) { f += 1u; }
     if (m == MAT_LAVA) { fl |= 2u; }
     if (m == MAT_WATER) { fl |= 1u; }
+    if (matKind(m) == K_STRUCT) { fl |= 4u; }
   }
   atomicAdd(&sCnt, c);
   atomicAdd(&sFire, f);
@@ -529,6 +587,8 @@ fn brickInit(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) 
     // let freshly generated lava and open water surfaces settle for a couple of seconds
     var stamp = 0u;
     if ((f & 2u) != 0u || ((f & 1u) != 0u && n < 512u)) { stamp = P.frame + 150u; }
+    // trees are generated without support distances: let the support pass work them out before play
+    if ((f & 4u) != 0u) { stamp = max(stamp, P.frame + 90u); }
     atomicStore(&brickActive[b], stamp);
   }
 }

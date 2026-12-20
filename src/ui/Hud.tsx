@@ -104,6 +104,7 @@ export function Hud({ hud, toasts, showStats, onSelect }: Props) {
           )}
           <div>active bricks {hud.activeBricks.toLocaleString()}</div>
           <div>debris particles {hud.particles.toLocaleString()}</div>
+          <div>rigid bodies {hud.bodies}</div>
           <div>
             pos {hud.pos.map((v) => v.toFixed(1)).join(', ')}
           </div>

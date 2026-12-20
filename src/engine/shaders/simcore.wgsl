@@ -35,6 +35,7 @@ const M_EVENTS: u32 = 4u;
 const M_PALIVE: u32 = 5u;
 const M_LAVA: u32 = 6u;
 const M_WATERMOVE: u32 = 7u;
+const M_DETACH: u32 = 8u; // rising-support candidate for the rigid-body detach test (see support pass)
 const M_GEDIT_BASE: u32 = 16u;
 const M_EVENT_BASE: u32 = 272u;
 const MAX_GEDITS: u32 = 16u;
@@ -110,7 +111,8 @@ fn spawnParticle(cell: vec3i, word: u32, vel: vec3f, mode: u32) {
   let n = arrayLength(&particles);
   let slot = atomicAdd(&misc[M_PCOUNTER], 1u) % n;
   retireParticle(slot);
-  let w = word & ~PARTICLE_BIT;
+  // support bits are cleared: on a flagged cell they would read as a rigid-body tag
+  let w = withSupport(word & ~PARTICLE_BIT, 0u);
   var p: Particle;
   p.pos = vec3f(cell) + vec3f(0.5);
   p.word = w;

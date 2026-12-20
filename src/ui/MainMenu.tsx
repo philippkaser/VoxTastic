@@ -55,6 +55,16 @@ export function MainMenu({ onStart, supported, initial }: Props) {
   const [seed, setSeed] = useState<string>(String(initial.seed));
   const limit = useGpuLimit();
   const ok = fits(size, detail, limit);
+  // once the GPU's buffer limit is known, step down to the finest voxels this world still fits in
+  useEffect(() => {
+    if (limit === null || fits(size, detail, limit)) return;
+    for (let d = detail - 1; d >= 1; d--) {
+      if (fits(size, d as Detail, limit)) {
+        setDetail(d as Detail);
+        return;
+      }
+    }
+  }, [limit, size, detail]);
   const shape = worldShape(size, detail);
 
   const start = () => {
@@ -96,7 +106,7 @@ export function MainMenu({ onStart, supported, initial }: Props) {
             <label>
               <span>Voxels</span>
               <select value={detail} onChange={(e) => setDetail(Number(e.target.value) as Detail)}>
-                {([1, 2, 3] as Detail[]).map((d) => (
+                {([1, 2, 3, 4] as Detail[]).map((d) => (
                   <option key={d} value={d} disabled={!fits(size, d, limit)}>
                     {DETAILS[d].label}
                   </option>

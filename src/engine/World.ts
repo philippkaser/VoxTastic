@@ -3,6 +3,7 @@ import { GPUContext } from './gpu';
 import { buildMaterialBuffer } from './materials';
 import type { ShaderSet } from './shaders/lib';
 import { VS } from './scale';
+import type { Bodies } from './Bodies';
 
 export interface WorldDims {
   wx: number;
@@ -108,6 +109,8 @@ export class World {
   projParams!: GPUBuffer;
   genParams!: GPUBuffer;
   heights: GPUBuffer | null = null;
+  /** Rigid bodies (falling trees): their stamping runs inside the simulation pass. */
+  bodies: Bodies | null = null;
   pipes: PipeSet = {};
   groups: Record<string, GPUBindGroup> = {};
   genGroup!: GPUBindGroup;
@@ -243,8 +246,9 @@ export class World {
     }
     const g0 = at(a0 + 3.2, 0.1 + r() * 0.05);
     const g1 = at(a0 + 5.3, 0.16);
-    f.set([g0[0], g0[1], wx >= 384 ? 1 : 0, 0], 28);
-    f.set([g1[0], g1[1], wx >= 512 ? 1 : 0, 0], 32);
+    // giant trees outgrow the 7-bit support distance at voxels finer than 12.5 cm
+    f.set([g0[0], g0[1], wx >= 384 && VS <= 2 ? 1 : 0, 0], 28);
+    f.set([g1[0], g1[1], wx >= 512 && VS <= 2 ? 1 : 0, 0], 32);
     f.set([1.0, 1.0, 0, 0], 36);
     return buf;
   }
@@ -366,8 +370,9 @@ export class World {
       i32[o + 22] = inp.region[2];
       i32[o + 23] = 0;
       f[o + 24] = 62 * VS; // gravity (voxels/s^2)
-      // smaller voxels need proportionally more spread chances per step to burn at the same speed
-      f[o + 25] = inp.fireSpread * Math.min(VS, 2.2);
+      // smaller voxels need more spread chances per step to burn at the same speed (sub-linear: fine trees
+      // also have more fuel per metre, which keeps them burning longer)
+      f[o + 25] = inp.fireSpread * Math.sqrt(VS);
       f[o + 26] = inp.time;
       f[o + 27] = 1.0;
     }
@@ -461,6 +466,12 @@ export class World {
     pass.setBindGroup(0, this.groups.core, [0]);
     pass.dispatchWorkgroups(Math.ceil(this.d.particleCount / 256));
 
+    // rigid bodies move before the active-brick list is built, so the bricks they touch get recounted
+    if (this.bodies) {
+      this.bodies.encode(pass);
+      pass.setBindGroup(0, this.groups.core, [0]);
+    }
+
     pass.setPipeline(P.compactClear);
     pass.dispatchWorkgroups(1);
     pass.setPipeline(P.compact);
@@ -486,5 +497,6 @@ export class World {
       pass.dispatchWorkgroups(OCC_WORDS / 64);
     }
     pass.end();
+    this.bodies?.encodeCopies(enc);
   }
 }

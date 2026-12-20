@@ -14,7 +14,9 @@ import particlesSrc from './particles.wgsl?raw';
 import editsSrc from './edits.wgsl?raw';
 import projSrc from './projectiles.wgsl?raw';
 import giSrc from './gicache.wgsl?raw';
+import bodiesSrc from './bodies.wgsl?raw';
 import { MAT_KEYS, Kind, RClass } from '../materials';
+import { giShift } from '../config';
 
 export interface ShaderConfig {
   wx: number;
@@ -36,7 +38,7 @@ export function header(c: ShaderConfig): string {
   // the "bricks" buffer packs: brick info [nb] | 512-bit occupancy masks [nb * 16] | chunk counts
   lines.push(`const MASK_OFF: u32 = ${nb}u;`, `const CHUNK_OFF: u32 = ${nb * 17}u;`);
   // voxels per 25 cm unit; GI cache groups 2^GI_SHIFT voxels per axis
-  lines.push(`const VS: f32 = ${c.vs.toFixed(4)};`, `const GI_SHIFT: u32 = ${c.vs > 1 ? 1 : 0}u;`);
+  lines.push(`const VS: f32 = ${c.vs.toFixed(4)};`, `const GI_SHIFT: u32 = ${giShift(c.vs)}u;`);
   lines.push(`const SEED: u32 = ${c.seed >>> 0}u;`, `const SEA_LEVEL: i32 = ${c.seaLevel};`);
   lines.push(`const CACHE_SIZE: u32 = ${c.cacheSize}u;`, `const CACHE_MASK: u32 = ${c.cacheSize - 1}u;`);
   lines.push(`const SKY_SCALE: f32 = 12.0;`);
@@ -64,6 +66,7 @@ const parts = sections(particlesSrc);
 const edits = sections(editsSrc);
 const proj = sections(projSrc);
 const gi = sections(giSrc);
+const bodies = sections(bodiesSrc);
 
 export function buildShaders(c: ShaderConfig) {
   const h = header(c);
@@ -91,6 +94,11 @@ export function buildShaders(c: ShaderConfig) {
     stream: simBase + parts.stream,
     applyEdits: [simBase, noiseSrc, treesSrc, edits.applyEdits].join('\n'),
     projectiles: simBase + proj.projectiles,
+    bodyClaim: simBase + bodies.bodyCommon + bodies.bodyClaim,
+    bodyUnstamp: simBase + bodies.bodyCommon + bodies.bodyUnstamp,
+    bodyStamp: simBase + bodies.bodyCommon + bodies.bodyStamp,
+    bodyFreeze: simBase + bodies.bodyCommon + bodies.bodyFreeze,
+    regionMask: simBase + bodies.bodyCommon + bodies.regionMask,
   };
 }
 export type ShaderSet = ReturnType<typeof buildShaders>;

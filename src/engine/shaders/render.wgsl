@@ -198,6 +198,7 @@ fn emissionOf(w: u32, cell: vec3i, pos: vec3f) -> vec3f {
   if (m == MAT_CHARCOAL) { return e * d * d * (0.7 + 0.3 * sin(F.time * 3.0 + h * 20.0)); }
   if (m == MAT_EMBER) { return e * d * (0.6 + 0.4 * sin(F.time * 5.0 + h * 30.0)); }
   if (m == MAT_BURNING_WOOD) { return e * (0.55 + 0.45 * sin(F.time * 7.0 + h * 40.0)) * (0.4 + 0.6 * d); }
+  if (m == MAT_BURNING_LEAVES) { return e * (0.5 + 0.5 * sin(F.time * 9.0 + h * 50.0)) * (0.25 + 0.75 * d); }
   if (m == MAT_CRYSTAL || m == MAT_RUNE || m == MAT_CRYSTAL_SHARD) { return e * (0.8 + 0.2 * sin(F.time * 1.3 + h * 6.28)); }
   if (m == MAT_MUSHROOM || m == MAT_MAGIC_LEAVES) { return e * (0.75 + 0.25 * sin(F.time * 0.9 + h * 6.28)); }
   return e;
@@ -571,7 +572,7 @@ fn shadePrimary(h: TraceResult, ro: vec3f, rd: vec3f, doGI: bool, s: ptr<functio
 
   // foliage translucency
   let kind = matKind(m);
-  if ((kind == K_STRUCT || kind == K_PLANT) && m != MAT_WOOD && m != MAT_BIRCH && m != MAT_SPIRIT_WOOD && m != MAT_CHARCOAL && m != MAT_BURNING_WOOD) {
+  if ((kind == K_STRUCT || kind == K_PLANT) && m != MAT_WOOD && m != MAT_BIRCH && m != MAT_SPIRIT_WOOD && m != MAT_CHARCOAL && m != MAT_BURNING_WOOD && m != MAT_BURNING_LEAVES) {
     if (irr.w >= 0.0) { col += alb * F.sunColor * irr.w * 0.12; }
   }
 

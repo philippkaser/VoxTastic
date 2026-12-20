@@ -42,6 +42,7 @@ fn igniteW(w: u32, s: ptr<function, u32>) -> u32 {
   let into = matBurnInto(m);
   if (into == MAT_FIRE) { return fireWord(s); }
   if (into == MAT_BURNING_WOOD) { return (w & 0x7F000000u) | mkvox(MAT_BURNING_WOOD, 190u + u32(rnd(s) * 65.0), vtint(w)); }
+  if (into == MAT_BURNING_LEAVES) { return (w & 0x7F000000u) | mkvox(MAT_BURNING_LEAVES, 140u + u32(rnd(s) * 100.0), vtint(w)); }
   if (into == MAT_DIRT) { return mkvox(MAT_DIRT, 0u, 10u + u32(rnd(s) * 40.0)); }
   if (into == MAT_EMBER) { return mkvox(MAT_EMBER, 255u, vtint(w)); }
   return w;
@@ -177,7 +178,7 @@ fn freeze(li: u32) {
       case MAT_LAVA: { setCell(q, mkvox(select(MAT_OBSIDIAN, MAT_BASALT, rnd(&s) < 0.3), 0u, t)); }
       case MAT_FIRE, MAT_SMOKE: { setCell(q, 0u); }
       case MAT_STEAM: { setCell(q, mkvox(MAT_SNOW, 0u, t)); }
-      case MAT_BURNING_WOOD: { setCell(q, (w & 0x7F000000u) | mkvox(MAT_CHARCOAL, 0u, t)); }
+      case MAT_BURNING_WOOD, MAT_BURNING_LEAVES: { setCell(q, (w & 0x7F000000u) | mkvox(MAT_CHARCOAL, 0u, t)); }
       case MAT_EMBER: { setCell(q, mkvox(MAT_ASH, 0u, t)); }
       case MAT_CHARCOAL: { setCell(q, withData(w, 0u)); }
       case MAT_AIR: {

@@ -35,7 +35,7 @@ export default function App() {
   const [toasts, setToasts] = useState<{ id: number; msg: string }[]>([]);
   const [settings, setSettings] = useState<Settings>(() => loadJSON(SETTINGS_KEY, defaultSettings('high')));
   const [choice, setChoice] = useState<MenuChoice>(() =>
-    loadJSON<MenuChoice>(CHOICE_KEY, { size: 'small', detail: 2, seed: (Math.random() * 1e9) | 0, quality: 'high' }),
+    loadJSON<MenuChoice>(CHOICE_KEY, { size: 'small', detail: 3, seed: (Math.random() * 1e9) | 0, quality: 'high' }),
   );
   const [showStats, setShowStats] = useState(settings.showStats);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -69,7 +69,7 @@ export default function App() {
       setProgress({ p: 0, msg: 'Preparing' });
       await new Promise((r) => requestAnimationFrame(r));
       const canvas = canvasRef.current!;
-      const engine = new Engine(canvas, { size: c.size, detail: c.detail ?? 2, seed: c.seed }, s, {
+      const engine = new Engine(canvas, { size: c.size, detail: c.detail ?? 3, seed: c.seed }, s, {
         onHud: (h) => setHud(h),
         onToast: toast,
         onLockChange: (l) => {
